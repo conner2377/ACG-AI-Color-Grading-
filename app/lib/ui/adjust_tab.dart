@@ -99,6 +99,26 @@ class _ColorPanelState extends State<ColorPanel> {
     final c = widget.c;
     return _list([
       const PanelLabel('화이트 밸런스'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+        child: Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => c.setPickMode('wb'),
+              icon: Icon(Icons.colorize_outlined, size: 16, color: c.pickMode == 'wb' ? accent : null),
+              label: oneLine(c.pickMode == 'wb' ? '사진에서 흰색·회색 누르기' : '흰색 스포이트'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => c.setPickMode('point'),
+              icon: Icon(Icons.palette_outlined, size: 16, color: c.pickMode == 'point' ? accent : null),
+              label: oneLine(c.pickMode == 'point' ? '바꿀 색 누르기' : '포인트 컬러'),
+            ),
+          ),
+        ]),
+      ),
       recipeSlider(c, '색온도', 'temperature', track: tempGradient),
       recipeSlider(c, '색조', 'tint', track: tintGradient),
       const PanelLabel('채도'),

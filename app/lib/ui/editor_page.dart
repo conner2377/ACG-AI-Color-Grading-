@@ -2,6 +2,7 @@
 // and a right-hand panel with one tab per tool, selected from a vertical rail.
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
@@ -240,6 +241,28 @@ class _EditorPageState extends State<EditorPage> {
       return Stack(children: [
         Positioned.fill(child: picture),
         Positioned.fill(child: CropOverlay(c: c, image: img)),
+      ]);
+    }
+    if (c.pickMode != null && !c.showOriginal) {
+      return Stack(children: [
+        Positioned.fill(child: picture),
+        Positioned.fill(
+          child: LayoutBuilder(builder: (context, box) {
+            final iw = img.width.toDouble(), ih = img.height.toDouble();
+            final k = math.min(box.maxWidth / iw, box.maxHeight / ih);
+            final rect = Rect.fromLTWH((box.maxWidth - iw * k) / 2, (box.maxHeight - ih * k) / 2, iw * k, ih * k);
+            return MouseRegion(
+              cursor: SystemMouseCursors.precise,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) {
+                  final p = d.localPosition;
+                  if (rect.contains(p)) c.pickAt(Offset((p.dx - rect.left) / rect.width, (p.dy - rect.top) / rect.height));
+                },
+              ),
+            );
+          }),
+        ),
       ]);
     }
     if ((tab == _maskTab || tab == _eraseTab) && !c.showOriginal) {

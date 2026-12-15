@@ -34,6 +34,8 @@ pub struct LocalAdjust {
     pub dehaze: f32,
     pub sharpen: f32,
     pub noise_reduction: f32,
+    /// Hue shift inside the mask in degrees (-45..45), e.g. for point color.
+    pub hue: f32,
     /// Color grading inside the mask, like the global wheels.
     pub grade_shadows: ToneWheel,
     pub grade_midtones: ToneWheel,
@@ -63,6 +65,7 @@ impl LocalAdjust {
             sharpen: self.sharpen.max(0.0),
             noise_reduction: self.noise_reduction.max(0.0),
             skin_protect: 0.0,
+            hsl: [crate::recipe::HslBand { hue: self.hue.clamp(-45.0, 45.0), sat: 0.0, lum: 0.0 }; 8],
             grade_shadows: self.grade_shadows,
             grade_midtones: self.grade_midtones,
             grade_highlights: self.grade_highlights,

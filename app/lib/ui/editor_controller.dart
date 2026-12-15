@@ -744,6 +744,67 @@ class EditorController extends ChangeNotifier {
     if (!_rendering) _renderLoop();
   }
 
+  /// A tool waiting for a click on the photo: 'wb' (white balance eyedropper) or
+  /// 'point' (point color: pick a color to change just that color).
+  String? pickMode;
+
+  void setPickMode(String? m) {
+    pickMode = pickMode == m ? null : m;
+    notifyListeners();
+  }
+
+  /// Handle a click at framed point [n] (0..1) while [pickMode] is on.
+  Future<void> pickAt(ui.Offset n) async {
+    final img = preview;
+    final mode = pickMode;
+    if (img == null || mode == null) return;
+    pickMode = null;
+    final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null) return;
+    final cx = (n.dx * img.width).round(), cy = (n.dy * img.height).round();
+    final rgb = [0.0, 0.0, 0.0];
+    var count = 0;
+    for (var y = cy - 3; y <= cy + 3; y++) {
+      for (var x = cx - 3; x <= cx + 3; x++) {
+        if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
+        for (var k = 0; k < 3; k++) {
+          rgb[k] += data.getUint8((y * img.width + x) * 4 + k) / 255;
+        }
+        count++;
+      }
+    }
+    if (count == 0) return;
+    final c = [for (final v in rgb) v / count];
+    if (mode == 'wb') {
+      // Gains that make this spot neutral (engine: R *= 2^(0.45 t), B *= 2^(-0.45 t), G *= 2^(-0.3 tint)).
+      double lin(double v) => v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+      final r = math.max(lin(c[0]), 1e-4), g = math.max(lin(c[1]), 1e-4), b = math.max(lin(c[2]), 1e-4);
+      double log2(double x) => math.log(x) / math.ln2;
+      final dt = log2(b / r) / 0.9;
+      final dtint = log2(g / math.sqrt(r * b)) / 0.3;
+      edit((rec) {
+        rec['temperature'] = (getVal(rec, 'temperature') + dt).clamp(-1.0, 1.0);
+        rec['tint'] = (getVal(rec, 'tint') + dtint).clamp(-1.0, 1.0);
+      }, commit: true);
+    } else {
+      final list = [
+        ...masks.map(cloneRecipe),
+        {
+          'name': '포인트 컬러',
+          'components': [
+            {'type': 'color', 'r': c[0], 'g': c[1], 'b': c[2], 'range': 0.35, 'op': 'add'}
+          ],
+          'adjust': <String, dynamic>{},
+        }
+      ];
+      selectedMask = list.length - 1;
+      selectedComp = 0;
+      editGeometry((r) => r['masks'] = list, commit: true);
+      requestTab = '마스크';
+    }
+    notifyListeners();
+  }
+
   /// Show blown highlights (red) and crushed shadows (blue) on the preview.
   bool clipWarning = false;
 

@@ -337,6 +337,7 @@ class MaskPanel extends StatelessWidget {
         _slider('색조', 'tint', track: tintGradient),
         _slider('생동감', 'vibrance'),
         _slider('채도', 'saturation'),
+        _slider('색상 (색 바꾸기)', 'hue', min: -45, max: 45, display: (v) => '${v.round()}°'),
         const PanelLabel('디테일'),
         _slider('텍스처', 'texture'),
         _slider('부분 대비 (클래리티)', 'clarity'),
