@@ -48,9 +48,14 @@ pub fn is_raw(path: &Path) -> bool {
 /// shot, camera color matrix), upright per the file's orientation. No tone curve.
 pub fn decode_raw(path: &Path) -> Result<DynamicImage> {
     use rawler::imgop::develop::{Intermediate, ProcessingStep::*, RawDevelop};
-    let raw = rawler::decode_file(path).map_err(|e| anyhow::anyhow!("RAW {}: {e}", path.display()))?;
+    let raw = std::panic::catch_unwind(|| rawler::decode_file(path))
+        .map_err(|_| anyhow::anyhow!("RAW: this camera's file isn't supported yet"))?.map_err(|e| anyhow::anyhow!("RAW {}: {e}", path.display()))?;
+    anyhow::ensure!(raw.width * raw.height <= 250_000_000, "RAW too large ({}x{})", raw.width, raw.height);
     let dev = RawDevelop::new_with(&[Rescale, Demosaic, FujiRotate, CropActiveArea, WhiteBalance, Calibrate, CropDefault]);
-    let (w, h, data): (usize, usize, Vec<f32>) = match dev.develop_intermediate(&raw).map_err(|e| anyhow::anyhow!("RAW: {e}"))? {
+    // The decoder panics on some unusual files; turn that into an error instead of a crash.
+    let developed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dev.develop_intermediate(&raw)))
+        .map_err(|_| anyhow::anyhow!("RAW: this camera's file isn't supported yet"))?;
+    let (w, h, data): (usize, usize, Vec<f32>) = match developed.map_err(|e| anyhow::anyhow!("RAW: {e}"))? {
         Intermediate::ThreeColor(p) => (p.width, p.height, p.data.iter().flatten().copied().collect()),
         Intermediate::Monochrome(p) => (p.width, p.height, p.data.iter().flat_map(|&v| [v, v, v]).collect()),
         Intermediate::FourColor(_) => anyhow::bail!("RAW: unsupported 4-color sensor"),
