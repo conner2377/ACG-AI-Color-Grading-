@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../engine/engine.dart';
+import 'sort_view.dart';
 import 'widgets.dart';
 
 final _exts = {for (final e in photoExtensions) '.$e'};
@@ -61,6 +62,10 @@ class _OrganizerPageState extends State<OrganizerPage> {
   /// 0 = grouped by burst (rows), 1..4 = grid with that many columns.
   int layout = 0;
   bool dragOver = false;
+
+  /// 0 = 베스트 고르기 (bursts), 1 = 폴더 나누기 (sort into folders).
+  int mode = 0;
+  List<SortPhoto> sortPhotos = [];
 
   @override
   void initState() {
@@ -119,6 +124,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
       }
       setState(() => progress = '비슷한 사진끼리 묶는 중…');
       final byPath = {for (final m in metrics) m['path'] as String: m};
+      sortPhotos = [for (final m in metrics) SortPhoto.fromMetrics(m)];
       final gs = await engineCullGroup(metrics);
       final out = <List<_Shot>>[];
       const order = {'best': 0, 'single': 0, 'variation': 1, 'duplicate': 2, 'weaker': 3};
@@ -267,8 +273,13 @@ class _OrganizerPageState extends State<OrganizerPage> {
             child: Column(children: [
               _topBar(),
               if (progress != null) LinearProgressIndicator(value: progressValue, minHeight: 2, color: accent, backgroundColor: raisedColor),
-              Expanded(child: has ? _list() : _empty()),
-              if (has) _bottomBar(),
+              Expanded(
+                  child: !has
+                      ? _empty()
+                      : mode == 1
+                          ? SortView(photos: sortPhotos, source: folder!, onApplied: () => _scan(folder!))
+                          : _list()),
+              if (has && mode == 0) _bottomBar(),
             ]),
           ),
         ),
@@ -296,6 +307,18 @@ class _OrganizerPageState extends State<OrganizerPage> {
                     Flexible(child: Text(folder!, overflow: TextOverflow.ellipsis, style: const TextStyle(color: textDim, fontSize: 13))),
                   ]),
           ),
+          if (folder != null) ...[
+            SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 0, label: Text('베스트 고르기'), icon: Icon(Icons.burst_mode_outlined, size: 16)),
+                ButtonSegment(value: 1, label: Text('폴더 나누기'), icon: Icon(Icons.create_new_folder_outlined, size: 16)),
+              ],
+              selected: {mode},
+              onSelectionChanged: (v) => setState(() => mode = v.first),
+            ),
+            const SizedBox(width: 12),
+          ],
           if (progress != null) ...[
             const ApertureSpinner(size: 15),
             const SizedBox(width: 8),

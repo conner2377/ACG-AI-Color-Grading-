@@ -394,6 +394,26 @@ pub unsafe extern "C" fn acg_ai_thumbnail_b64(s: *mut Session, recipe_json: *con
     out_string(base64(&buf))
 }
 
+/// Small JPEG (base64) of a photo file, for sending to the AI when sorting photos.
+/// # Safety
+/// `path` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_photo_thumb_b64(path: *const c_char, size: u32) -> *mut c_char {
+    let Some(p) = in_str(path) else { set_error("path: null"); return std::ptr::null_mut() };
+    let img = match io::load_display(std::path::Path::new(p)) { Ok(i) => i, Err(e) => { set_error(format!("{e:#}")); return std::ptr::null_mut() } };
+    let n = size.clamp(64, 1024);
+    let small = img.resize(n, n, image::imageops::FilterType::Triangle).to_rgb8();
+    let mut buf = Vec::new();
+    use image::ImageEncoder;
+    if let Err(e) = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 80)
+        .write_image(small.as_raw(), small.width(), small.height(), image::ExtendedColorType::Rgb8)
+    {
+        set_error(e);
+        return std::ptr::null_mut();
+    }
+    out_string(base64(&buf))
+}
+
 /// JSON photo statistics (for AI prompts and UI).
 /// # Safety
 /// `s` live.

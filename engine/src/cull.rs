@@ -36,6 +36,28 @@ pub struct Metrics {
     pub clip_low: f32,
     /// JPEG preview written for formats the UI can't decode itself (TIFF), else empty.
     pub preview: String,
+    /// Where it was taken (latitude, longitude in degrees), from EXIF GPS.
+    #[serde(default)]
+    pub gps: Option<[f64; 2]>,
+}
+
+fn exif_gps(path: &Path) -> Option<[f64; 2]> {
+    let file = std::fs::File::open(path).ok()?;
+    let ex = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok()?;
+    let deg = |tag, rtag, neg: u8| -> Option<f64> {
+        let v = match &ex.get_field(tag, exif::In::PRIMARY)?.value {
+            exif::Value::Rational(r) if r.len() >= 3 => r[0].to_f64() + r[1].to_f64() / 60.0 + r[2].to_f64() / 3600.0,
+            _ => return None,
+        };
+        let sign = match &ex.get_field(rtag, exif::In::PRIMARY)?.value {
+            exif::Value::Ascii(a) if a.first().and_then(|s| s.first()) == Some(&neg) => -1.0,
+            _ => 1.0,
+        };
+        v.is_finite().then_some(v * sign)
+    };
+    let lat = deg(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef, b'S')?;
+    let lon = deg(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef, b'W')?;
+    (lat != 0.0 || lon != 0.0).then_some([lat, lon])
 }
 
 fn exif_time(path: &Path) -> Option<f64> {
@@ -203,6 +225,7 @@ pub fn measure(path: &str, cache_dir: Option<&str>) -> Result<Metrics> {
         clip_high: hi / n,
         clip_low: lo / n,
         preview,
+        gps: exif_gps(p),
     })
 }
 
@@ -364,6 +387,7 @@ mod tests {
             clip_high: 0.0,
             clip_low: 0.0,
             preview: String::new(),
+            gps: None,
         }
     }
 
