@@ -165,7 +165,8 @@ class _CurvePanelState extends State<CurvePanel> {
       Padding(
         padding: const EdgeInsets.all(16),
         child: Container(
-          decoration: BoxDecoration(color: const Color(0xFF0D0D0F), border: Border.all(color: borderColor)),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(12)),
           child: CurveEditor(
             points: _points(),
             color: channels[channel]!.$2,

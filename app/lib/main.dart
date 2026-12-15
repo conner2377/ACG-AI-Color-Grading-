@@ -10,72 +10,111 @@ void main(List<String> args) {
 }
 
 ThemeData buildTheme(String? fontFamily) {
-  final shape10 = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+  const pill = StadiumBorder();
+  final shape12 = RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
   return ThemeData(
     brightness: Brightness.dark,
     fontFamily: fontFamily ?? 'Pretendard',
     colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.dark).copyWith(
       primary: accent,
       onPrimary: onAccent,
-      secondaryContainer: const Color(0xFF2A2442),
+      secondaryContainer: raisedColor,
       onSecondaryContainer: Colors.white,
       surfaceContainerHighest: cardColor,
+      surfaceTint: Colors.transparent,
       outline: borderColor,
       outlineVariant: borderColor,
       surface: surfaceColor,
     ),
     scaffoldBackgroundColor: bgColor,
+    splashFactory: InkSparkle.splashFactory,
     dialogTheme: DialogThemeData(
-      backgroundColor: const Color(0xFF17171E),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: borderColor)),
+      backgroundColor: const Color(0xFF1C1C1E),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      titleTextStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: Colors.white),
     ),
+    // Spotify-style filter pills: graphite when off, white with dark text when on.
     chipTheme: ChipThemeData(
       backgroundColor: cardColor,
-      selectedColor: accentDim,
-      side: const BorderSide(color: borderColor),
-      shape: const StadiumBorder(side: BorderSide(color: borderColor)),
-      secondaryLabelStyle: const TextStyle(color: accent, fontWeight: FontWeight.w600),
+      selectedColor: Colors.white,
+      checkmarkColor: onAccent,
+      side: BorderSide.none,
+      shape: const StadiumBorder(),
+      labelStyle: WidgetStateTextStyle.resolveWith((s) => TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: s.contains(WidgetState.selected) ? onAccent : Colors.white,
+          )),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: const Color(0xFF1B1B23),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: borderColor)),
+      color: const Color(0xFF1C1C1E),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: const Color(0xFF15151C),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: borderColor)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: borderColor)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: accent)),
-      hintStyle: const TextStyle(color: Color(0xFF6E6E7C)),
+      fillColor: fieldColor,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: borderColor)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: accent)),
+      hintStyle: const TextStyle(color: Color(0xFF6A6A72)),
     ),
-    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: shape10)),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: pill,
+        backgroundColor: accent,
+        foregroundColor: onAccent,
+        disabledBackgroundColor: const Color(0xFF2E2E33),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      ),
+    ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(shape: shape10, side: const BorderSide(color: borderColor), foregroundColor: Colors.white),
+      style: OutlinedButton.styleFrom(
+        shape: pill,
+        side: const BorderSide(color: Color(0xFF3A3A40)),
+        foregroundColor: Colors.white,
+        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+      ),
     ),
-    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(shape: shape10)),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(shape: pill, foregroundColor: accent)),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: const Color(0xFFD6D6DC))),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
-        shape: WidgetStatePropertyAll(shape10),
+        shape: const WidgetStatePropertyAll(pill),
         side: const WidgetStatePropertyAll(BorderSide(color: borderColor)),
+        backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : fieldColor),
+        foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? onAccent : textDim),
+        textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
       ),
     ),
     switchTheme: SwitchThemeData(
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accent : const Color(0xFF2A2A34)),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accent : const Color(0xFF39393D)),
       thumbColor: const WidgetStatePropertyAll(Colors.white),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
     ),
-    sliderTheme: const SliderThemeData(thumbColor: Colors.white),
+    checkboxTheme: CheckboxThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accent : Colors.transparent),
+      checkColor: const WidgetStatePropertyAll(onAccent),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accent : textDim),
+    ),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(color: accent, linearTrackColor: raisedColor),
+    sliderTheme: const SliderThemeData(thumbColor: Colors.white, activeTrackColor: accent, inactiveTrackColor: raisedColor),
     dividerColor: borderColor,
+    listTileTheme: ListTileThemeData(shape: shape12),
     tooltipTheme: TooltipThemeData(
-      decoration: BoxDecoration(color: const Color(0xFF22222B), border: Border.all(color: borderColor), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: const Color(0xFF2C2C2E), borderRadius: BorderRadius.circular(8)),
       textStyle: const TextStyle(fontSize: 12, color: Colors.white),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: const Color(0xFF22222B),
-      contentTextStyle: const TextStyle(color: Colors.white),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      backgroundColor: const Color(0xFF2C2C2E),
+      contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
+    scrollbarTheme: const ScrollbarThemeData(thumbColor: WidgetStatePropertyAll(Color(0x33FFFFFF)), radius: Radius.circular(8)),
     useMaterial3: true,
   );
 }

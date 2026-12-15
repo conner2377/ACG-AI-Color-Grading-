@@ -266,7 +266,7 @@ class _EditorPageState extends State<EditorPage> {
   Widget _viewerArea() => Stack(children: [
         Positioned.fill(child: Padding(padding: const EdgeInsets.all(28), child: _viewer())),
         // Viewfinder frame lines around the photo area.
-        const Positioned.fill(child: FrameCorners(color: Color(0x33FFFFFF), length: 22, width: 1.5, inset: 12)),
+        const Positioned.fill(child: FrameCorners(color: Color(0x26FFFFFF), length: 20, width: 1.5, inset: 12)),
         if (c.busy != null)
           Positioned(
             top: 16,
@@ -276,10 +276,9 @@ class _EditorPageState extends State<EditorPage> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                 decoration: BoxDecoration(
-                  color: const Color(0xEE16161C),
-                  border: Border.all(color: borderColor),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 18)],
+                  color: glassColor,
+                  borderRadius: BorderRadius.circular(100),
+                  boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 24, offset: Offset(0, 6))],
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   const ApertureSpinner(size: 15),
@@ -310,12 +309,11 @@ class _EditorPageState extends State<EditorPage> {
     final t = _tools[tab];
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: borderColor))),
+      padding: const EdgeInsets.fromLTRB(18, 18, 16, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(t.$3, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 3),
-        Text(t.$4, style: const TextStyle(color: textDim, fontSize: 11.5)),
+        Text(t.$3, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
+        const SizedBox(height: 4),
+        Text(t.$4, style: const TextStyle(color: textDim, fontSize: 12)),
       ]),
     );
   }
@@ -323,10 +321,10 @@ class _EditorPageState extends State<EditorPage> {
   /// Vertical tool rail (desktop).
   Widget _rail() => Container(
         width: 76,
-        decoration: const BoxDecoration(color: bgColor, border: Border(left: BorderSide(color: borderColor))),
-        child: Material(type: MaterialType.transparency, child: ListView(padding: const EdgeInsets.symmetric(vertical: 8), children: [
+        color: bgColor,
+        child: Material(type: MaterialType.transparency, child: ListView(padding: const EdgeInsets.symmetric(vertical: 10), children: [
           for (var i = 0; i < _tools.length; i++) ...[
-            if (i == 3 || i == 4) const Divider(height: 12, indent: 16, endIndent: 16, color: borderColor),
+            if (i == 3 || i == 4) const Divider(height: 14, indent: 22, endIndent: 22, color: borderColor),
             _RailItem(tool: _tools[i], selected: tab == i, onTap: () => _setTab(i)),
           ],
         ])),
@@ -348,7 +346,8 @@ class _EditorPageState extends State<EditorPage> {
         onPressed: onTap,
         style: IconButton.styleFrom(
           backgroundColor: active ? accentDim : null,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          shape: const CircleBorder(),
+          hoverColor: const Color(0x14FFFFFF),
         ),
         icon: Icon(icon, size: 19, color: active ? accent : null),
       );
@@ -361,14 +360,14 @@ class _EditorPageState extends State<EditorPage> {
         cursor: SystemMouseCursors.click,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: EdgeInsets.symmetric(horizontal: wide ? 14 : 10, vertical: 7),
+          padding: EdgeInsets.symmetric(horizontal: wide ? 16 : 11, vertical: 7),
           decoration: BoxDecoration(
-            color: on ? const Color(0xFF26263A) : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
+            color: on ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(100),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (wide) ...[Icon(icon, size: 16, color: on ? accent : textDim), const SizedBox(width: 7)],
-            Text(label, style: TextStyle(fontSize: 13, fontWeight: on ? FontWeight.w600 : FontWeight.w500, color: on ? Colors.white : textDim)),
+            if (wide) ...[Icon(icon, size: 16, color: on ? onAccent : textDim), const SizedBox(width: 7)],
+            Text(label, style: TextStyle(fontSize: 13, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: on ? onAccent : textDim)),
           ]),
         ),
       ),
@@ -377,7 +376,7 @@ class _EditorPageState extends State<EditorPage> {
 
   Widget _modeSwitch(bool wide) => Container(
         padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(color: const Color(0xFF15151C), border: Border.all(color: borderColor), borderRadius: BorderRadius.circular(11)),
+        decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(100)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           _modeTab('보정', Icons.tune, 0, wide),
           _modeTab('사진 정리', Icons.photo_library_outlined, 1, wide),
@@ -387,9 +386,9 @@ class _EditorPageState extends State<EditorPage> {
   Widget _topBar(bool wide) {
     final has = c.hasPhoto && mode == 0;
     return Container(
-      height: 56,
-      padding: const EdgeInsets.only(left: 12, right: 12),
-      decoration: const BoxDecoration(color: bgColor, border: Border(bottom: BorderSide(color: borderColor))),
+      height: 60,
+      padding: const EdgeInsets.only(left: 14, right: 14),
+      color: bgColor,
       child: Row(children: [
         InkWell(
           borderRadius: BorderRadius.circular(6),
@@ -459,7 +458,9 @@ class _EditorPageState extends State<EditorPage> {
         Expanded(child: _viewerArea()),
         Container(
           width: 360,
-          decoration: const BoxDecoration(color: surfaceColor, border: Border(left: BorderSide(color: borderColor))),
+          margin: const EdgeInsets.only(bottom: 10),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(color: surfaceColor, borderRadius: BorderRadius.circular(16)),
           child: Material(type: MaterialType.transparency, child: Column(children: [_panelHeader(), Expanded(child: _panel())])),
         ),
         _rail(),
@@ -469,7 +470,8 @@ class _EditorPageState extends State<EditorPage> {
         Expanded(child: _viewerArea()),
         Container(
           height: 380,
-          decoration: const BoxDecoration(color: surfaceColor, border: Border(top: BorderSide(color: borderColor))),
+          clipBehavior: Clip.antiAlias,
+          decoration: const BoxDecoration(color: surfaceColor, borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
           child: SafeArea(
             top: false,
             child: Material(type: MaterialType.transparency, child: Column(children: [
@@ -540,16 +542,17 @@ class _RailItem extends StatelessWidget {
       waitDuration: const Duration(milliseconds: 600),
       child: InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
         child: Container(
           padding: EdgeInsets.symmetric(vertical: compact ? 5 : 8),
           margin: EdgeInsets.symmetric(horizontal: compact ? 3 : 8, vertical: 2),
-          decoration: BoxDecoration(color: selected ? accentDim : null, borderRadius: BorderRadius.circular(10)),
-          // Like a mode dial: the selected tool gets the orange index mark.
+          decoration: BoxDecoration(color: selected ? raisedColor : null, borderRadius: BorderRadius.circular(12)),
+          // Like a mode dial: the selected tool gets the lavender index mark.
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(tool.$2, size: 20, color: color),
             const SizedBox(height: 4),
             Text(tool.$1,
-                style: TextStyle(fontSize: 10.5, color: selected ? Colors.white : textDim, fontWeight: selected ? FontWeight.w600 : null)),
+                style: TextStyle(fontSize: 10.5, color: selected ? Colors.white : textDim, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
             const SizedBox(height: 4),
             Container(
               width: 4,
@@ -573,7 +576,7 @@ class AcgLogo extends StatelessWidget {
         ApertureMark(size: size * 1.5),
         if (showText) ...[
           SizedBox(width: size * 0.6),
-          Text('ACG', style: TextStyle(fontSize: size * 1.05, fontWeight: FontWeight.w700, letterSpacing: size * 0.08)),
+          Text('ACG', style: TextStyle(fontSize: size * 1.1, fontWeight: FontWeight.w800, letterSpacing: size * 0.02)),
         ],
       ]);
 }
@@ -592,30 +595,18 @@ class StartScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final recent = c.recent;
     return Stack(children: [
-      // A soft violet glow behind the mark, like light through a lens.
-      const Positioned.fill(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(0, -0.55),
-              radius: 0.75,
-              colors: [Color(0x266E4BFF), Color(0x00000000)],
-            ),
-          ),
-        ),
-      ),
       Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const ApertureMark(size: 56),
-              const SizedBox(height: 22),
-              const Text('ACG', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: 1.5)),
-              const SizedBox(height: 8),
-              const Text('사진을 읽고 색을 맞추는 AI 색보정', style: TextStyle(color: textDim, fontSize: 14)),
-              const SizedBox(height: 40),
+              const ApertureMark(size: 52),
+              const SizedBox(height: 24),
+              const Text('ACG', style: TextStyle(fontSize: 44, fontWeight: FontWeight.w800, letterSpacing: -1.2, height: 1)),
+              const SizedBox(height: 10),
+              const Text('사진을 읽고 색을 맞추는 AI 색보정', style: TextStyle(color: textDim, fontSize: 15, letterSpacing: -0.2)),
+              const SizedBox(height: 44),
               Wrap(spacing: 14, runSpacing: 14, alignment: WrapAlignment.center, children: [
                 _StartAction(
                   icon: Icons.tune,
@@ -636,11 +627,11 @@ class StartScreen extends StatelessWidget {
                 const SizedBox(height: 52),
                 const Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('최근 사진', style: TextStyle(color: textDim, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  child: Text('최근 사진', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
-                  height: 96,
+                  height: 104,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: recent.length,
@@ -681,30 +672,26 @@ class _StartActionState extends State<_StartAction> {
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
-            width: 290,
-            padding: const EdgeInsets.all(18),
-            transform: Matrix4.translationValues(0, hover ? -2 : 0, 0),
+            width: 300,
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: cardColor,
-              border: Border.all(color: hover ? accent.withValues(alpha: 0.7) : borderColor),
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: hover ? const [BoxShadow(color: Color(0x336E4BFF), blurRadius: 24, offset: Offset(0, 8))] : null,
+              color: hover ? raisedColor : cardColor,
+              borderRadius: BorderRadius.circular(18),
             ),
             child: Row(children: [
               Container(
-                width: 44,
-                height: 44,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
-                  gradient: widget.primary ? accentGradient : null,
-                  color: widget.primary ? null : const Color(0xFF24243A),
-                  borderRadius: BorderRadius.circular(12),
+                  color: widget.primary ? accent : const Color(0xFF2C2C31),
+                  shape: BoxShape.circle,
                 ),
-                child: Icon(widget.icon, size: 21, color: widget.primary ? Colors.white : accent),
+                child: Icon(widget.icon, size: 22, color: widget.primary ? onAccent : Colors.white),
               ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(widget.title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                  Text(widget.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
                   const SizedBox(height: 3),
                   Text(widget.subtitle, style: const TextStyle(color: textDim, fontSize: 12.5)),
                 ]),
@@ -712,7 +699,7 @@ class _StartActionState extends State<_StartAction> {
               if (widget.hint != null)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(border: Border.all(color: borderColor), borderRadius: BorderRadius.circular(5)),
+                  decoration: BoxDecoration(color: const Color(0xFF2C2C31), borderRadius: BorderRadius.circular(6)),
                   child: Text(widget.hint!, style: readout.copyWith(fontSize: 10.5, color: textDim)),
                 ),
             ]),
@@ -742,11 +729,12 @@ class _RecentTileState extends State<_RecentTile> {
             onTap: widget.onTap,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
-              width: 132,
+              width: 140,
+              transform: Matrix4.diagonal3Values(hover ? 1.03 : 1, hover ? 1.03 : 1, 1),
+              transformAlignment: Alignment.center,
               decoration: BoxDecoration(
                 color: cardColor,
-                border: Border.all(color: hover ? accent : borderColor, width: hover ? 1.5 : 1),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
               ),
               clipBehavior: Clip.antiAlias,
               child: Image.file(
@@ -837,8 +825,8 @@ class _Tag extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(12)),
-        child: Text(text, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        decoration: BoxDecoration(color: glassColor, borderRadius: BorderRadius.circular(100)),
+        child: Text(text, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
       );
 }
 
