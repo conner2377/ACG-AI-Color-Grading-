@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::color::*;
-use crate::mask::{Brush, Stroke};
+use crate::mask::{boxed, Brush, Gray, Stroke};
 use crate::pipeline::{blur, Image};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,6 +21,10 @@ pub struct EraseLayer {
     pub strokes: Vec<Stroke>,
     #[serde(default)]
     pub hidden: bool,
+    /// "Find the object" mode: the strokes only point at it; the AI selection of the main
+    /// thing inside this box (normalized photo coords) is what gets erased.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<[f32; 4]>,
 }
 
 /// A filled area at full resolution (linear light) with its soft coverage.
@@ -76,14 +80,31 @@ impl Patch {
 
 const S: usize = 512;
 
-/// Fill the brushed area of `full` (linear). `inpaint` is the model (512² display image,
-/// mask 1 = fill) so tests can plug in a stand-in. Returns None when nothing is painted.
-pub fn compute(full: &Image, strokes: &[Stroke], inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>) -> anyhow::Result<Option<Patch>> {
+/// Fill the brushed area of `full` (linear), or with `object` (box, selection inside it) the
+/// selected object. `inpaint` is the model (512² display image, mask 1 = fill) so tests
+/// can plug in a stand-in. Returns None when nothing is painted.
+pub fn compute(
+    full: &Image,
+    strokes: &[Stroke],
+    object: Option<(&[f32; 4], &Gray)>,
+    inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>,
+) -> anyhow::Result<Option<Patch>> {
     let (fw, fh) = (full.width, full.height);
     let l = fw.max(fh) as f32;
     let aspect = (fw as f32 / l, fh as f32 / l);
     let brush = Brush::new(strokes, aspect);
-    let Some(bb) = brush.bounds() else { return Ok(None) };
+    // Coverage at a point in long-side units; generous on the object's soft rim.
+    let cover = |x: f32, y: f32| match object {
+        Some((b, g)) => smoothstep(0.15, 0.45, boxed(b, g, x / aspect.0, y / aspect.1)),
+        None => brush.at(x, y),
+    };
+    let bb = match object {
+        Some((b, _)) => [b[0] * aspect.0, b[1] * aspect.1, b[2] * aspect.0, b[3] * aspect.1],
+        None => match brush.bounds() {
+            Some(bb) => bb,
+            None => return Ok(None),
+        },
+    };
     // Soft brush coverage over its bounding box (pixels).
     let bx0 = ((bb[0] * l).floor().max(0.0) as usize).min(fw - 1);
     let by0 = ((bb[1] * l).floor().max(0.0) as usize).min(fh - 1);
@@ -92,7 +113,7 @@ pub fn compute(full: &Image, strokes: &[Stroke], inpaint: &dyn Fn(&[Rgb], &[f32]
     let (bw, bh) = (bx1 - bx0, by1 - by0);
     let soft: Vec<f32> = (0..bw * bh)
         .into_par_iter()
-        .map(|i| brush.at((bx0 + i % bw) as f32 / l + 0.5 / l, (by0 + i / bw) as f32 / l + 0.5 / l))
+        .map(|i| cover((bx0 + i % bw) as f32 / l + 0.5 / l, (by0 + i / bw) as f32 / l + 0.5 / l))
         .collect();
     // Tight box of what is actually painted.
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
@@ -248,7 +269,7 @@ mod tests {
         }
         let strokes = vec![Stroke { points: vec![[0.5, 0.5]], radius: 0.03, feather: 0.2, flow: 1.0, erase: false }];
         let green = |_: &[Rgb], _: &[f32]| Ok(vec![[0.0, 1.0, 0.0]; S * S]);
-        let p = compute(&img, &strokes, &green).unwrap().unwrap();
+        let p = compute(&img, &strokes, None, &green).unwrap().unwrap();
         let mut out = img.clone();
         p.composite(&mut out, (w, h));
         // Seam matching pulls the wrong-colored fill back to the surrounding grey.

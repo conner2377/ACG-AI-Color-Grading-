@@ -475,11 +475,40 @@ class ErasePanel extends StatelessWidget {
           ),
         ]),
       ),
+      const PanelLabel('지우는 방식'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+        child: Row(children: [
+          Expanded(child: PillButton(label: '물건 찾아 지우기', icon: Icons.auto_awesome_outlined, selected: c.eraseFindObject, onTap: () { c.eraseFindObject = true; c.touch(); })),
+          const SizedBox(width: 8),
+          Expanded(child: PillButton(label: '칠한 곳 바로', icon: Icons.brush_outlined, selected: !c.eraseFindObject, onTap: () { c.eraseFindObject = false; c.touch(); })),
+        ]),
+      ),
+      if (c.erasePending != null)
+        Container(
+          margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: raisedColor, borderRadius: BorderRadius.circular(12), border: Border.all(color: accent)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('빨갛게 표시된 것을 지울까요?', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: GradientButton(label: '지우기', icon: Icons.healing_outlined, onPressed: () => c.resolveEraseObject(true))),
+              const SizedBox(width: 8),
+              Expanded(child: OutlinedButton(onPressed: () => c.resolveEraseObject(false), child: oneLine('취소'))),
+            ]),
+          ]),
+        ),
       const PanelLabel('브러시'),
       ..._brushControls(c, eraser: false),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-        child: Text(ready ? '지우고 싶은 사람이나 물건을 넉넉하게 칠하고 손을 떼면 바로 지워져요.' : '모델을 받으면 바로 쓸 수 있어요.',
+        child: Text(
+            !ready
+                ? '모델을 받으면 바로 쓸 수 있어요.'
+                : c.eraseFindObject
+                    ? '지우고 싶은 물건 위를 슥 칠하면 AI가 그 물건 전체를 찾아 보여줘요. 맞으면 "지우기"를 눌러요.'
+                    : '지우고 싶은 곳을 넉넉하게 칠하고 손을 떼면 바로 지워져요.',
             style: const TextStyle(color: textDim, fontSize: 12)),
       ),
       if (layers.isNotEmpty) ...[
@@ -671,7 +700,9 @@ class _MaskCanvasState extends State<MaskCanvas> {
               final g = _geo;
               final pts = [for (final s in _stroke) g.toSource(s)].map((o) => [o.dx, o.dy]).toList();
               if (widget.erase) {
-                if (c.models['erase'] == true) {
+                if (c.models['erase'] == true && c.eraseFindObject && c.models['subject'] == true) {
+                  c.proposeEraseObject(pts);
+                } else if (c.models['erase'] == true) {
                   c.addErase(pts);
                 } else {
                   c.setError('먼저 오른쪽에서 AI 지우기 모델을 받아 주세요');
@@ -687,7 +718,7 @@ class _MaskCanvasState extends State<MaskCanvas> {
             size: Size(box.maxWidth, box.maxHeight),
             painter: _MaskPainter(
               rect: rect,
-              overlay: widget.erase ? null : c.maskOverlay,
+              overlay: widget.erase ? c.erasePendingOverlay : c.maskOverlay,
               handles: handles,
               linear: c.currentComp?['type'] == 'linear' && !widget.erase,
               box: _boxStart != null ? Rect.fromPoints(_boxStart!, _boxEnd!) : null,

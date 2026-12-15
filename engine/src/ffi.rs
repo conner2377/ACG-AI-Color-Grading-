@@ -66,8 +66,20 @@ fn parse_recipe(json: *const c_char) -> Result<Recipe, String> {
 fn erase_keys(r: &Recipe) -> Vec<(String, &crate::erase::EraseLayer)> {
     let visible: Vec<&crate::erase::EraseLayer> = r.erase.iter().filter(|e| !e.hidden).collect();
     (0..visible.len())
-        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| &e.strokes).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
+        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| (&e.strokes, e.object)).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
         .collect()
+}
+
+/// AI selection of the main thing inside box `b` (normalized) of the preview.
+fn object_selection(preview: &Image, b: &[f32; 4]) -> anyhow::Result<crate::mask::Gray> {
+    let (pw, ph) = (preview.width as f32, preview.height as f32);
+    let (x0, y0) = (((b[0] * pw) as usize).min(preview.width - 1), ((b[1] * ph) as usize).min(preview.height - 1));
+    let (x1, y1) = (((b[2] * pw).ceil() as usize).min(preview.width).max(x0 + 1), ((b[3] * ph).ceil() as usize).min(preview.height).max(y0 + 1));
+    let mut crop = Image { width: x1 - x0, height: y1 - y0, data: Vec::with_capacity((x1 - x0) * (y1 - y0)) };
+    for y in y0..y1 {
+        crop.data.extend_from_slice(&preview.data[y * preview.width + x0..y * preview.width + x1]);
+    }
+    crate::ml::subject(&io::linear_to_display(&crop))
 }
 
 /// Selection that selects nothing (a model that failed on this photo).
@@ -137,19 +149,11 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
     }
     if crate::ml::available(crate::ml::SUBJECT) {
         for b in shapes.iter().filter_map(|c| c.object_box()) {
-            let seg = s.seg.get_or_insert_with(Default::default);
-            if seg.objects.iter().any(|(ob, _)| *ob == b) {
+            if s.seg.as_ref().is_some_and(|g| g.objects.iter().any(|(ob, _)| *ob == b)) {
                 continue;
             }
-            // Run the subject model on just the boxed part, at the preview's resolution.
-            let (pw, ph) = (s.preview.width as f32, s.preview.height as f32);
-            let (x0, y0) = ((b[0] * pw) as usize, (b[1] * ph) as usize);
-            let (x1, y1) = (((b[2] * pw).ceil() as usize).min(s.preview.width).max(x0 + 1), ((b[3] * ph).ceil() as usize).min(s.preview.height).max(y0 + 1));
-            let mut crop = Image { width: x1 - x0, height: y1 - y0, data: Vec::with_capacity((x1 - x0) * (y1 - y0)) };
-            for y in y0..y1 {
-                crop.data.extend_from_slice(&s.preview.data[y * s.preview.width + x0..y * s.preview.width + x1]);
-            }
-            let g = crate::ml::subject(&io::linear_to_display(&crop)).map_err(|e| format!("{e:#}"))?;
+            let g = object_selection(&s.preview, &b).map_err(|e| format!("{e:#}"))?;
+            let seg = s.seg.get_or_insert_with(Default::default);
             // Keyed by the requested box; the pixel-snapped crop differs by under a pixel.
             seg.objects.push((b, g));
         }
@@ -170,7 +174,12 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
             }
             img
         });
-        let patch = crate::erase::compute(src, &layer.strokes, &|img, m| crate::ml::inpaint(img, m)).map_err(|e| format!("AI 지우기: {e:#}"))?;
+        let object = match layer.object {
+            Some(b) => Some((b, object_selection(&s.preview, &b).map_err(|e| format!("AI 지우기: {e:#}"))?)),
+            None => None,
+        };
+        let patch = crate::erase::compute(src, &layer.strokes, object.as_ref().map(|(b, g)| (b, g)), &|img, m| crate::ml::inpaint(img, m))
+            .map_err(|e| format!("AI 지우기: {e:#}"))?;
         if let Some(p) = &patch {
             p.composite(src, (s.full.width, s.full.height));
         }

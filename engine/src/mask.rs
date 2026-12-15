@@ -231,7 +231,7 @@ impl Seg {
 }
 
 /// Sample a map that covers only box `b` of the photo (0 outside).
-fn boxed(b: &[f32; 4], g: &Gray, u: f32, v: f32) -> f32 {
+pub fn boxed(b: &[f32; 4], g: &Gray, u: f32, v: f32) -> f32 {
     if u < b[0] || u > b[2] || v < b[1] || v > b[3] {
         return 0.0;
     }

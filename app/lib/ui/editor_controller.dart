@@ -202,6 +202,8 @@ class EditorController extends ChangeNotifier {
       fitStrength = null;
       selectedMask = null;
       maskOverlay = null;
+      erasePending = null;
+      erasePendingOverlay = null;
       recipe = emptyRecipe();
       // RAW files are flat without a profile; start them like a camera would.
       if (photoExtensions.skip(5).any((e) => p.toLowerCase().endsWith('.$e'))) recipe['profile'] = 'standard';
@@ -652,14 +654,69 @@ class EditorController extends ChangeNotifier {
     editMask((m) => ((m['components'] as List)[ci]['strokes'] as List).add(stroke), commit: true);
   }
 
-  /// AI erase: one layer per brushed area. The engine fills it on the next render.
-  void addErase(List<List<double>> points) {
+  /// Erase mode: false = erase exactly what is brushed, true = the AI finds the object
+  /// the brush points at, shows it, and the user decides (like a phone gallery's AI erase).
+  bool eraseFindObject = true;
+
+  /// The object the AI found, waiting for the user's yes: its box and the strokes.
+  ({List<double> box, List<List<double>> points})? erasePending;
+  ui.Image? erasePendingOverlay;
+
+  /// Find the thing the user brushed over and show it (red) before erasing.
+  Future<void> proposeEraseObject(List<List<double>> points) async {
+    final s = session;
+    if (s == null || points.isEmpty) return;
+    var x0 = 1.0, y0 = 1.0, x1 = 0.0, y1 = 0.0;
+    for (final p in points) {
+      x0 = math.min(x0, p[0]);
+      y0 = math.min(y0, p[1]);
+      x1 = math.max(x1, p[0]);
+      y1 = math.max(y1, p[1]);
+    }
+    // The brush marks the object roughly: look a bit around it.
+    final pad = math.max(brushSize * 1.5, math.max(x1 - x0, y1 - y0) * 0.25);
+    final box = [(x0 - pad).clamp(0.0, 1.0), (y0 - pad).clamp(0.0, 1.0), (x1 + pad).clamp(0.0, 1.0), (y1 + pad).clamp(0.0, 1.0)];
+    erasePending = (box: box, points: points);
+    _setBusy('AI가 지울 물건을 찾는 중…');
+    try {
+      final probe = cloneRecipe(recipe)
+        ..['masks'] = [
+          {
+            'components': [
+              {'type': 'object', 'x0': box[0], 'y0': box[1], 'x1': box[2], 'y1': box[3]}
+            ],
+            'adjust': {'exposure': 0.001},
+          }
+        ];
+      erasePendingOverlay = await frameToImage(await s.renderMask(probe, 0));
+    } catch (e) {
+      erasePending = null;
+      error = '물건을 찾지 못했어요: $e';
+    } finally {
+      _setBusy(null);
+    }
+  }
+
+  void resolveEraseObject(bool erase) {
+    final p = erasePending;
+    erasePending = null;
+    erasePendingOverlay = null;
+    if (erase && p != null) {
+      addErase(p.points, object: p.box);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// AI erase: one layer per brushed area (or found object). The engine fills it on the next render.
+  void addErase(List<List<double>> points, {List<double>? object}) {
     if (points.isEmpty) return;
     final layer = {
       'id': DateTime.now().microsecondsSinceEpoch.toString(),
       'strokes': [
         {'points': points, 'radius': brushSize, 'feather': 0.35, 'flow': 1.0}
       ],
+      'object': ?object,
     };
     busyUntilRender('AI가 지우고 채우는 중…');
     editGeometry((r) => r['erase'] = [...eraseLayers.map(cloneRecipe), layer], commit: true);

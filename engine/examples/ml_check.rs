@@ -32,10 +32,10 @@ fn main() -> anyhow::Result<()> {
     println!("masked render {:?}", t.elapsed());
     let strokes = vec![mask::Stroke { points: vec![[0.31, 0.28], [0.305, 0.6], [0.297, 0.9]], radius: 0.035, feather: 0.35, flow: 1.0, erase: false }];
     let t = std::time::Instant::now();
-    let p = erase::compute(&full, &strokes, &|i, m| ml::inpaint(i, m))?.unwrap();
+    let p = erase::compute(&full, &strokes, None, &|i, m| ml::inpaint(i, m))?.unwrap();
     println!("erase {:?} patch {}x{}", t.elapsed(), p.w, p.h);
     let t = std::time::Instant::now();
-    erase::compute(&full, &strokes, &|i, m| ml::inpaint(i, m))?;
+    erase::compute(&full, &strokes, None, &|i, m| ml::inpaint(i, m))?;
     println!("erase again {:?}", t.elapsed());
     let mut e = full.clone();
     p.composite(&mut e, (full.width, full.height));
