@@ -31,6 +31,15 @@ const aiModels = [
       175997079, 'ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39'),
   AiModel('erase', 'lama_fp32.onnx', 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx', 'AI 지우기', 198,
       208044816, '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6'),
+  AiModel('depth', 'depth-anything-v2-small.onnx',
+      'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx', '거리 인식', 95,
+      99060839, 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c'),
+  AiModel('scene', 'segformer-b0-ade.onnx',
+      'https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/resolve/main/onnx/model.onnx', '풍경 인식', 15,
+      15335446, '3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2'),
+  AiModel('face', 'face-parsing-q.onnx',
+      'https://huggingface.co/jonathandinu/face-parsing/resolve/main/onnx/model_quantized.onnx', '사람 세부 인식', 85,
+      89439678, '5bab9bfb3cb979f3098ac3b934b1641dbf87f835e0b03c2ca6d88dcf18c83d27'),
 ];
 
 class ModelStore {

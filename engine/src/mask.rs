@@ -119,6 +119,12 @@ pub enum Shape {
     Color { r: f32, g: f32, b: f32, #[serde(default = "half")] range: f32 },
     /// Pixels whose brightness (display 0..1) is within lo..hi, with a soft `feather` edge.
     Luminance { lo: f32, hi: f32, #[serde(default = "tenth")] feather: f32 },
+    /// Distance range from an AI depth map: nearness lo..hi (0 farthest .. 1 closest).
+    Depth { lo: f32, hi: f32, #[serde(default = "tenth")] feather: f32 },
+    /// A landscape part: sky, mountain, water, vegetation, ground, road, architecture.
+    Landscape { part: String },
+    /// A part of the main person: face_skin, body_skin, eyes, brows, lips, teeth, hair, clothes.
+    Person { part: String },
 }
 
 fn tenth() -> f32 {
@@ -127,7 +133,10 @@ fn tenth() -> f32 {
 
 impl Shape {
     pub fn needs_ai(&self) -> bool {
-        matches!(self, Shape::Subject | Shape::Sky | Shape::Background | Shape::Object { .. })
+        matches!(
+            self,
+            Shape::Subject | Shape::Sky | Shape::Background | Shape::Object { .. } | Shape::Depth { .. } | Shape::Landscape { .. } | Shape::Person { .. }
+        )
     }
 
     /// Object box ordered and clamped to the photo, or None for other shapes / empty boxes.
@@ -209,6 +218,24 @@ pub struct Seg {
     pub sky: Option<Gray>,
     /// Object selections: box (normalized photo coords) and the selection inside it.
     pub objects: Vec<([f32; 4], Gray)>,
+    /// Nearness map (1 = closest).
+    pub depth: Option<Gray>,
+    /// Named part maps ("land:water", "person:hair") with the box they cover.
+    pub parts: Vec<(String, [f32; 4], Gray)>,
+}
+
+impl Seg {
+    pub fn has_part_kind(&self, prefix: &str) -> bool {
+        self.parts.iter().any(|(n, _, _)| n.starts_with(prefix))
+    }
+}
+
+/// Sample a map that covers only box `b` of the photo (0 outside).
+fn boxed(b: &[f32; 4], g: &Gray, u: f32, v: f32) -> f32 {
+    if u < b[0] || u > b[2] || v < b[1] || v > b[3] {
+        return 0.0;
+    }
+    g.sample((u - b[0]) / (b[2] - b[0]).max(1e-6), (v - b[1]) / (b[3] - b[1]).max(1e-6))
 }
 
 /// Brush strokes prepared in "long-side" units (x = u * W / L, y = v * H / L).
@@ -343,20 +370,24 @@ pub fn weights(
                 let b = comp.shape.object_box();
                 match seg.objects.iter().find(|(ob, _)| Some(*ob) == b) {
                     None => vec![0.0; w * h],
-                    Some((b, g)) => snap(
-                        (0..w * h)
-                            .into_par_iter()
-                            .map(|i| {
-                                let (u, v) = src_uv(i % w, i / w);
-                                if u < b[0] || u > b[2] || v < b[1] || v > b[3] {
-                                    return 0.0;
-                                }
-                                g.sample((u - b[0]) / (b[2] - b[0]), (v - b[1]) / (b[3] - b[1]))
-                            })
-                            .collect(),
-                    ),
+                    Some((b, g)) => snap((0..w * h).into_par_iter().map(|i| { let (u, v) = src_uv(i % w, i / w); boxed(b, g, u, v) }).collect()),
                 }
             }
+            Shape::Landscape { part } | Shape::Person { part } => {
+                let key = format!("{}:{part}", if matches!(comp.shape, Shape::Landscape { .. }) { "land" } else { "person" });
+                match seg.parts.iter().find(|(n, _, _)| *n == key) {
+                    None => vec![0.0; w * h],
+                    Some((_, b, g)) => snap((0..w * h).into_par_iter().map(|i| { let (u, v) = src_uv(i % w, i / w); boxed(b, g, u, v) }).collect()),
+                }
+            }
+            Shape::Depth { lo, hi, feather } => match &seg.depth {
+                None => vec![0.0; w * h],
+                Some(g) => {
+                    let f = feather.clamp(0.001, 1.0);
+                    let d: Vec<f32> = (0..w * h).into_par_iter().map(|i| { let (u, v) = src_uv(i % w, i / w); g.sample(u, v) }).collect();
+                    snap(d.par_iter().map(|&y| smoothstep(lo - f, *lo, y) * (1.0 - smoothstep(*hi, hi + f, y))).collect())
+                }
+            },
             Shape::Color { r, g, b, range } => {
                 let t = linear_to_oklab([*r, *g, *b].map(srgb_to_linear));
                 let reach = 0.02 + range.clamp(0.0, 1.0) * 0.2;

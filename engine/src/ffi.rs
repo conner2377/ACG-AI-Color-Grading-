@@ -70,22 +70,70 @@ fn erase_keys(r: &Recipe) -> Vec<(String, &crate::erase::EraseLayer)> {
         .collect()
 }
 
+/// Selection that selects nothing (a model that failed on this photo).
+fn empty_map() -> crate::mask::Gray {
+    crate::mask::Gray { w: 1, h: 1, data: vec![0.0] }
+}
+
 /// Compute what the recipe needs and the session doesn't have yet: AI selections for
 /// masks, filled patches for erase layers (slow the first time only).
 fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
     use crate::mask::Shape;
     let shapes: Vec<&Shape> = r.masks.iter().flat_map(|m| m.components.iter().map(|c| &c.shape)).collect();
-    if s.seg.is_none() && shapes.iter().any(|c| matches!(c, Shape::Subject | Shape::Sky | Shape::Background)) {
+    let want = |f: fn(&Shape) -> bool| shapes.iter().any(|c| f(c));
+    if want(|c| matches!(c, Shape::Subject | Shape::Background)) && s.seg.as_ref().is_none_or(|g| g.subject.is_none()) && crate::ml::available(crate::ml::SUBJECT) {
+        let g = crate::ml::subject(&io::linear_to_display(&s.preview)).unwrap_or_else(|_| empty_map());
+        s.seg.get_or_insert_with(Default::default).subject = Some(g);
+    }
+    if want(|c| matches!(c, Shape::Sky)) && s.seg.as_ref().is_none_or(|g| g.sky.is_none()) && crate::ml::available(crate::ml::SKY) {
+        let g = crate::ml::sky(&io::linear_to_display(&s.preview)).unwrap_or_else(|_| empty_map());
+        s.seg.get_or_insert_with(Default::default).sky = Some(g);
+    }
+    if want(|c| matches!(c, Shape::Depth { .. })) && s.seg.as_ref().is_none_or(|g| g.depth.is_none()) && crate::ml::available(crate::ml::DEPTH) {
+        let d = crate::ml::depth(&io::linear_to_display(&s.preview)).unwrap_or_else(|_| empty_map());
+        s.seg.get_or_insert_with(Default::default).depth = Some(d);
+    }
+    if want(|c| matches!(c, Shape::Landscape { .. })) && s.seg.as_ref().is_none_or(|g| !g.has_part_kind("land:")) && crate::ml::available(crate::ml::SCENE) {
+        // On failure keep a placeholder so the model isn't retried on every render.
+        let parts = crate::ml::scene(&io::linear_to_display(&s.preview)).unwrap_or_else(|_| vec![("_none", empty_map())]);
+        let seg = s.seg.get_or_insert_with(Default::default);
+        seg.parts.extend(parts.into_iter().map(|(n, g)| (format!("land:{n}"), [0.0, 0.0, 1.0, 1.0], g)));
+    }
+    if want(|c| matches!(c, Shape::Person { .. })) && s.seg.as_ref().is_none_or(|g| !g.has_part_kind("person:")) && crate::ml::available(crate::ml::FACE) {
+        // Parse the person inside the subject's box (the parser expects a close-up).
         let disp = io::linear_to_display(&s.preview);
-        let mut seg = crate::mask::Seg::default();
-        if crate::ml::available(crate::ml::SUBJECT) {
-            seg.subject = crate::ml::subject(&disp).ok();
+        let subject = match s.seg.as_ref().and_then(|g| g.subject.clone()) {
+            Some(g) => Some(g),
+            None if crate::ml::available(crate::ml::SUBJECT) => crate::ml::subject(&disp).ok(),
+            None => None,
+        };
+        let b = subject.as_ref().and_then(|g| {
+            let mut bb = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for (i, &v) in g.data.iter().enumerate() {
+                if v > 0.5 {
+                    let (u, w) = ((i % g.w) as f32 / g.w as f32, (i / g.w) as f32 / g.h as f32);
+                    bb = [bb[0].min(u), bb[1].min(w), bb[2].max(u), bb[3].max(w)];
+                }
+            }
+            (bb[2] > bb[0]).then(|| {
+                let (px, py) = ((bb[2] - bb[0]) * 0.08, (bb[3] - bb[1]) * 0.08);
+                [(bb[0] - px).max(0.0), (bb[1] - py).max(0.0), (bb[2] + px).min(1.0), (bb[3] + py).min(1.0)]
+            })
+        }).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        let (pw, ph) = (s.preview.width, s.preview.height);
+        let (x0, y0) = ((b[0] * pw as f32) as usize, (b[1] * ph as f32) as usize);
+        let (x1, y1) = (((b[2] * pw as f32) as usize).clamp(x0 + 1, pw), ((b[3] * ph as f32) as usize).clamp(y0 + 1, ph));
+        let mut crop = Image { width: x1 - x0, height: y1 - y0, data: Vec::with_capacity((x1 - x0) * (y1 - y0)) };
+        for y in y0..y1 {
+            crop.data.extend_from_slice(&disp.data[y * pw + x0..y * pw + x1]);
         }
-        if crate::ml::available(crate::ml::SKY) {
-            seg.sky = crate::ml::sky(&disp).ok();
+        let parts = crate::ml::person(&crop).unwrap_or_else(|_| vec![("_none", empty_map())]);
+        let b = [x0 as f32 / pw as f32, y0 as f32 / ph as f32, x1 as f32 / pw as f32, y1 as f32 / ph as f32];
+        let seg = s.seg.get_or_insert_with(Default::default);
+        if seg.subject.is_none() {
+            seg.subject = subject;
         }
-        seg.objects = s.seg.take().map(|g| g.objects).unwrap_or_default();
-        s.seg = Some(seg);
+        seg.parts.extend(parts.into_iter().map(|(n, g)| (format!("person:{n}"), b, g)));
     }
     if crate::ml::available(crate::ml::SUBJECT) {
         for b in shapes.iter().filter_map(|c| c.object_box()) {
@@ -386,7 +434,10 @@ pub extern "C" fn acg_ml_warmup(kind: u32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn acg_models() -> *mut c_char {
     use crate::ml::*;
-    out_string(serde_json::json!({ "subject": available(SUBJECT), "sky": available(SKY), "erase": available(INPAINT) }).to_string())
+    out_string(serde_json::json!({
+        "subject": available(SUBJECT), "sky": available(SKY), "erase": available(INPAINT),
+        "depth": available(DEPTH), "scene": available(SCENE), "face": available(FACE),
+    }).to_string())
 }
 
 /// Overlay of mask `index` on the preview (RGBA, red with alpha = mask weight), for

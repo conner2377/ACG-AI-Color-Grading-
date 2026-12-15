@@ -139,9 +139,13 @@ light falloff toward the edges. Each mask is applied ON TOP of the global edit:
     {"target": "subject", "name": "인물 밝게", "adjust": {"exposure": 0.3, "shadows": 0.2}},
     {"target": "background", "name": "배경 차분하게", "adjust": {"exposure": -0.25, "saturation": -0.15, "temperature": -0.1}}
   ]
-- targets: the ones listed as available in the request, plus always "top" (gradient from
-  the top edge to the middle, e.g. a sky), "bottom" (bottom edge to the middle) and
-  "center" (soft oval in the middle, for a centered subject).
+- targets: only the ones listed as available in the request. "top" = gradient from the top
+  edge to the middle, "bottom" = bottom edge to the middle, "center" = soft oval in the
+  middle, "near"/"far" = closest/farthest things (depth), "land:<part>" = a landscape part
+  (sky, mountain, water, vegetation, ground, road, architecture), "person:<part>" = part of
+  the main person (face_skin, body_skin, eyes, brows, lips, teeth, hair, clothes). Use
+  person parts gently (eyes +texture/clarity, lips small vibrance, hair texture); never
+  change skin color.
 - adjust keys: exposure (±1), contrast, highlights, shadows, whites, blacks, temperature,
   tint, vibrance, saturation, texture, clarity, dehaze (±0.6), sharpen, noise_reduction (0..0.6).
 - At most 3 masks, moderate values; leave "masks" out when the global edit is enough.
@@ -246,7 +250,7 @@ class AiService {
     final currentForPrompt = _forPrompt(current);
     final buf = StringBuffer()
       ..writeln('Photo statistics (original): ${jsonEncode(stats)}')
-      ..writeln('Mask targets available on this PC: ${[...maskTargets, 'top', 'bottom', 'center'].join(', ')}')
+      ..writeln('Mask targets available on this PC: ${maskTargets.join(', ')}')
       ..writeln('Baseline already applied (your adjust values add to these): ${jsonEncode(currentForPrompt)}');
     if (guideText != null && guideText.isNotEmpty) {
       buf
@@ -281,7 +285,7 @@ class AiService {
     List<String> maskTargets = const [],
   }) async {
     _checkKey();
-    final r = _forPrompt(currentRecipe)..['mask_targets_available'] = [...maskTargets, 'top', 'bottom', 'center'];
+    final r = _forPrompt(currentRecipe)..['mask_targets_available'] = maskTargets;
     final kb = _retrieve('$request $followUp', stats);
     final prompt = '${kb == null || kb.isEmpty ? '' : kb.toPrompt()}'
         'Current edit values: ${jsonEncode(r)}\n'
@@ -469,6 +473,19 @@ const profiles = {
   'mono': '흑백',
 };
 
+const _landParts = ['sky', 'mountain', 'water', 'vegetation', 'ground', 'road', 'architecture'];
+const _personParts = ['face_skin', 'body_skin', 'eyes', 'brows', 'lips', 'teeth', 'hair', 'clothes'];
+
+/// Mask targets the AI may use, given which local models are on this PC.
+List<String> aiMaskTargets(Map<String, bool> models) => [
+      if (models['subject'] == true) ...['subject', 'background'],
+      if (models['sky'] == true) 'sky',
+      if (models['depth'] == true) ...['near', 'far'],
+      if (models['scene'] == true) for (final p in _landParts) 'land:$p',
+      if (models['face'] == true) for (final p in _personParts) 'person:$p',
+      'top', 'bottom', 'center',
+    ];
+
 /// Turn the model's {"target", "name", "adjust"} masks into engine masks. Unknown
 /// targets and keys are dropped and values clamped, so a model can't break the edit.
 List<Map<String, dynamic>> aiMasks(List list) {
@@ -479,6 +496,10 @@ List<Map<String, dynamic>> aiMasks(List list) {
       'top' => {'type': 'linear', 'x0': 0.5, 'y0': 0.0, 'x1': 0.5, 'y1': 0.55},
       'bottom' => {'type': 'linear', 'x0': 0.5, 'y0': 1.0, 'x1': 0.5, 'y1': 0.45},
       'center' => {'type': 'radial', 'cx': 0.5, 'cy': 0.5, 'rx': 0.35, 'ry': 0.4, 'angle': 0.0, 'feather': 0.7},
+      'near' => {'type': 'depth', 'lo': 0.65, 'hi': 1.0, 'feather': 0.15},
+      'far' => {'type': 'depth', 'lo': 0.0, 'hi': 0.35, 'feather': 0.15},
+      final String t when t.startsWith('land:') && _landParts.contains(t.substring(5)) => {'type': 'landscape', 'part': t.substring(5)},
+      final String t when t.startsWith('person:') && _personParts.contains(t.substring(7)) => {'type': 'person', 'part': t.substring(7)},
       _ => null,
     };
     if (comp == null || m['adjust'] is! Map) continue;

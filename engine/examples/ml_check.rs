@@ -15,7 +15,7 @@ fn main() -> anyhow::Result<()> {
     let t2 = std::time::Instant::now();
     let _ = ml::subject(&disp);
     println!("subject again {:?}", t2.elapsed());
-    let seg = mask::Seg { subject, sky: ml::sky(&disp).ok() };
+    let seg = mask::Seg { subject, sky: ml::sky(&disp).ok(), ..Default::default() };
     println!("seg {:?} subject={} sky={}", t.elapsed(), seg.subject.is_some(), seg.sky.is_some());
     for (name, g) in [("subject", &seg.subject), ("sky", &seg.sky)] {
         if let Some(g) = g {

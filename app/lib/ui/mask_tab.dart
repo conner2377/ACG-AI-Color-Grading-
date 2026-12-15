@@ -21,6 +21,9 @@ const _maskIcons = {
   'object': Icons.crop_free,
   'color': Icons.colorize_outlined,
   'luminance': Icons.brightness_6_outlined,
+  'depth': Icons.filter_center_focus,
+  'landscape': Icons.terrain_outlined,
+  'person': Icons.face_retouching_natural,
 };
 
 const _opNames = {'add': '더하기', 'subtract': '빼기', 'intersect': '겹치는 곳만'};
@@ -198,7 +201,7 @@ class MaskPanel extends StatelessWidget {
     final comps = (m?['components'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
     final comp = c.currentComp;
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      ModelCard(c: c, keys: const ['subject', 'sky'], text: '피사체·하늘·배경·물체를 자동으로 고르려면 PC에서 돌아가는 작은 AI 모델이 필요해요. 사진은 밖으로 나가지 않아요. 그라디언트, 브러시, 색·밝기 범위는 모델 없이 바로 쓸 수 있어요.'),
+      ModelCard(c: c, keys: const ['subject', 'sky', 'depth', 'scene', 'face'], text: '피사체·하늘·배경·물체·거리·풍경·사람 세부를 자동으로 고르려면 PC에서 돌아가는 작은 AI 모델이 필요해요. 사진은 밖으로 나가지 않아요. 그라디언트, 브러시, 색·밝기 범위는 모델 없이 바로 쓸 수 있어요.'),
       const PanelLabel('새 마스크'),
       _grid([
         for (final e in EditorController.maskTypeNames.entries)
@@ -256,6 +259,30 @@ class MaskPanel extends StatelessWidget {
             ]),
           ),
           _compSlider('범위 (좁게 ↔ 넓게)', 'range', 0.4),
+        ],
+        if (comp?['type'] == 'landscape' || comp?['type'] == 'person')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final e in (comp!['type'] == 'person' ? EditorController.personParts : EditorController.landscapeParts).entries)
+                ChoiceChip(
+                  label: Text(e.value, maxLines: 1),
+                  selected: comp['part'] == e.key,
+                  onSelected: (_) {
+                    c.editComp({'part': e.key}, commit: true);
+                    c.editMask((m) => m['name'] = e.value);
+                  },
+                ),
+            ]),
+          ),
+        if (comp?['type'] == 'depth') ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Text('0은 가장 먼 곳, 100은 가장 가까운 곳이에요.', style: TextStyle(color: textDim, fontSize: 11.5)),
+          ),
+          _compSlider('먼 쪽 끝', 'lo', 0.6),
+          _compSlider('가까운 쪽 끝', 'hi', 1.0),
+          _compSlider('경계 부드럽게', 'feather', 0.1, max: 0.5),
         ],
         if (comp?['type'] == 'luminance') ...[
           _compSlider('가장 어두운 쪽', 'lo', 0.6),

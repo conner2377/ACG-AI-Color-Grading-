@@ -4,6 +4,9 @@
 //! - subject: IS-Net general use (rembg), 1024², input x - 0.5
 //! - sky: skyseg (VGGT), 320², ImageNet normalization
 //! - inpaint: LaMa (Carve/LaMa-ONNX), 512², image 0..1 + mask (1 = fill), output 0..255
+//! - depth: Depth Anything V2 small, 518², ImageNet norm, output relative inverse depth
+//! - scene: SegFormer-b0 ADE20K, 512², ImageNet norm, logits 150 x 128²
+//! - face: SegFormer face parsing (CelebAMask-HQ, 19 labels), 512², ImageNet norm
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -20,6 +23,35 @@ use crate::pipeline::Image;
 pub const SUBJECT: &str = "isnet-general-use.onnx";
 pub const SKY: &str = "skyseg.onnx";
 pub const INPAINT: &str = "lama_fp32.onnx";
+pub const DEPTH: &str = "depth-anything-v2-small.onnx";
+pub const SCENE: &str = "segformer-b0-ade.onnx";
+pub const FACE: &str = "face-parsing-q.onnx";
+
+const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+const STD: [f32; 3] = [0.229, 0.224, 0.225];
+
+/// Landscape parts (Lightroom's "Select Landscape") as groups of ADE20K classes.
+pub const LANDSCAPE: &[(&str, &[usize])] = &[
+    ("sky", &[2]),
+    ("mountain", &[16, 34, 68]),
+    ("water", &[21, 26, 60, 109, 113, 128]),
+    ("vegetation", &[4, 9, 17, 66, 72]),
+    ("ground", &[13, 29, 46, 91, 94]),
+    ("road", &[3, 6, 11, 52, 53, 54, 59]),
+    ("architecture", &[0, 1, 8, 14, 25, 32, 38, 42, 48, 61, 79, 84, 86]),
+];
+
+/// People parts (Lightroom's "Select People") as groups of face-parsing labels.
+pub const PERSON: &[(&str, &[usize])] = &[
+    ("face_skin", &[1, 2, 8, 9]),
+    ("body_skin", &[16, 17]),
+    ("eyes", &[4, 5]),
+    ("brows", &[6, 7]),
+    ("lips", &[11, 12]),
+    ("teeth", &[10]),
+    ("hair", &[13]),
+    ("clothes", &[18]),
+];
 
 struct State {
     dir: Option<PathBuf>,
@@ -40,9 +72,9 @@ pub fn available(name: &str) -> bool {
     s.dir.as_ref().is_some_and(|d| d.join(name).is_file())
 }
 
-/// LaMa's FFT blocks fail on DirectML, so it runs on the CPU. `ACG_ML_CPU=1` forces CPU.
+/// LaMa (FFT blocks) and the quantized face parser fail on DirectML, so they run on the CPU. `ACG_ML_CPU=1` forces CPU.
 fn gpu(name: &str) -> bool {
-    name != INPAINT && std::env::var("ACG_ML_CPU").is_err()
+    name != INPAINT && name != FACE && std::env::var("ACG_ML_CPU").is_err()
 }
 
 /// Run a model with float inputs (in the model's input order); returns its first output.
@@ -139,11 +171,49 @@ pub fn subject(display: &Image) -> Result<Gray> {
     Ok(Gray { w: S, h: S, data: normalized(d[..S * S].to_vec()) })
 }
 
+/// Nearness (1 = closest) of every point, from a monocular depth model. Returned at 518².
+pub fn depth(display: &Image) -> Result<Gray> {
+    const S: usize = 518;
+    let x = nchw(&resize(display, S, S), |k, v| (v - MEAN[k]) / STD[k]);
+    let (shape, d) = run(DEPTH, vec![(vec![1, 3, S as i64, S as i64], x)])?;
+    let (h, w) = (shape[shape.len() - 2] as usize, shape[shape.len() - 1] as usize);
+    Ok(Gray { w, h, data: normalized(d[..w * h].to_vec()) })
+}
+
+/// Softmax class probabilities summed into groups.
+fn groups(shape: &[i64], logits: &[f32], table: &[(&'static str, &[usize])]) -> Vec<(&'static str, Gray)> {
+    let (c, h, w) = (shape[1] as usize, shape[2] as usize, shape[3] as usize);
+    let n = w * h;
+    let mut out: Vec<(&'static str, Gray)> = table.iter().map(|(name, _)| (*name, Gray { w, h, data: vec![0.0; n] })).collect();
+    for i in 0..n {
+        let m = (0..c).map(|k| logits[k * n + i]).fold(f32::MIN, f32::max);
+        let z: f32 = (0..c).map(|k| (logits[k * n + i] - m).exp()).sum();
+        for (g, (_, ids)) in out.iter_mut().zip(table) {
+            g.1.data[i] = ids.iter().filter(|&&k| k < c).map(|&k| (logits[k * n + i] - m).exp()).sum::<f32>() / z;
+        }
+    }
+    out
+}
+
+/// Landscape parts (sky, mountain, water, …), each a probability map at 128².
+pub fn scene(display: &Image) -> Result<Vec<(&'static str, Gray)>> {
+    const S: usize = 512;
+    let x = nchw(&resize(display, S, S), |k, v| (v - MEAN[k]) / STD[k]);
+    let (shape, d) = run(SCENE, vec![(vec![1, 3, S as i64, S as i64], x)])?;
+    Ok(groups(&shape, &d, LANDSCAPE))
+}
+
+/// People parts (face skin, eyes, lips, hair, …) of a crop around a person, at 128².
+pub fn person(display: &Image) -> Result<Vec<(&'static str, Gray)>> {
+    const S: usize = 512;
+    let x = nchw(&resize(display, S, S), |k, v| (v - MEAN[k]) / STD[k]);
+    let (shape, d) = run(FACE, vec![(vec![1, 3, S as i64, S as i64], x)])?;
+    Ok(groups(&shape, &d, PERSON))
+}
+
 /// Sky probability (display-encoded input). Returned at 320².
 pub fn sky(display: &Image) -> Result<Gray> {
     const S: usize = 320;
-    const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
-    const STD: [f32; 3] = [0.229, 0.224, 0.225];
     let x = nchw(&resize(display, S, S), |k, v| (v - MEAN[k]) / STD[k]);
     let (_, d) = run(SKY, vec![(vec![1, 3, S as i64, S as i64], x)])?;
     Ok(Gray { w: S, h: S, data: normalized(d[..S * S].to_vec()) })

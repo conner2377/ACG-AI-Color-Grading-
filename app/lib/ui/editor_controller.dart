@@ -510,10 +510,7 @@ class EditorController extends ChangeNotifier {
 
   bool _busyUntilRender = false;
 
-  List<String> get _maskTargets => [
-        if (models['subject'] == true) ...['subject', 'background'],
-        if (models['sky'] == true) 'sky',
-      ];
+  List<String> get _maskTargets => aiMaskTargets(models);
 
   /// Show [label] until the next render finishes (AI selection / erase are slow once).
   void busyUntilRender(String label) {
@@ -542,7 +539,23 @@ class EditorController extends ChangeNotifier {
     'object': '물체 선택',
     'color': '색 범위',
     'luminance': '밝기 범위',
+    'depth': '거리 선택',
+    'landscape': '풍경 선택',
+    'person': '사람 세부',
   };
+
+  /// Parts for 풍경 선택 / 사람 세부 (engine names → Korean).
+  static const landscapeParts = {
+    'sky': '하늘', 'mountain': '산', 'water': '물', 'vegetation': '나무·풀',
+    'ground': '땅', 'road': '길·바닥', 'architecture': '건물',
+  };
+  static const personParts = {
+    'face_skin': '얼굴 피부', 'body_skin': '목·몸 피부', 'eyes': '눈', 'brows': '눈썹',
+    'lips': '입술', 'teeth': '치아', 'hair': '머리카락', 'clothes': '옷',
+  };
+
+  /// Which downloadable model each AI mask type needs.
+  static const maskModel = {'subject': 'subject', 'background': 'subject', 'object': 'subject', 'sky': 'sky', 'depth': 'depth', 'landscape': 'scene', 'person': 'face'};
 
   static Map<String, dynamic> newComponent(String type, {String op = 'add'}) => switch (type) {
         'linear' => {'type': 'linear', 'x0': 0.5, 'y0': 0.0, 'x1': 0.5, 'y1': 0.5, 'op': op},
@@ -551,10 +564,13 @@ class EditorController extends ChangeNotifier {
         'object' => {'type': 'object', 'x0': 0.3, 'y0': 0.3, 'x1': 0.7, 'y1': 0.7, 'op': op},
         'color' => {'type': 'color', 'r': 0.5, 'g': 0.5, 'b': 0.5, 'range': 0.4, 'op': op},
         'luminance' => {'type': 'luminance', 'lo': 0.6, 'hi': 1.0, 'feather': 0.1, 'op': op},
+        'depth' => {'type': 'depth', 'lo': 0.6, 'hi': 1.0, 'feather': 0.1, 'op': op},
+        'landscape' => {'type': 'landscape', 'part': 'sky', 'op': op},
+        'person' => {'type': 'person', 'part': 'face_skin', 'op': op},
         _ => {'type': type, 'op': op},
       };
 
-  bool _needsAi(String type) => const ['subject', 'sky', 'background', 'object'].contains(type);
+  bool _needsAi(String type) => maskModel.containsKey(type);
 
   /// Change fields of the selected component of the selected mask.
   void editComp(Map<String, dynamic> values, {bool commit = false}) => editMask((m) {
@@ -967,7 +983,7 @@ class EditorController extends ChangeNotifier {
     final img = await s.aiThumbnail(recipe, size: 640);
     final prompt = 'Photo statistics: ${jsonEncode(stats ?? await s.analyze())}\n'
         'Current slider values: ${jsonEncode(AiService.forPrompt(recipe))}\n'
-        'Mask targets available on this PC: ${[..._maskTargets, 'top', 'bottom', 'center'].join(', ')}\n'
+        'Mask targets available on this PC: ${_maskTargets.join(', ')}\n'
         'User: ${request.trim().isEmpty ? '이 사진을 더 좋게 만들려면 뭘 만져야 해요?' : request}';
     final j = await AiService(settings).askJson(coachPrompt, prompt, [img]);
     coachPlan = CoachPlan.fromJson(j);
