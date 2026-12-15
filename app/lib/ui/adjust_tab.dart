@@ -268,6 +268,32 @@ class EffectsPanel extends StatelessWidget {
         recipeSlider(c, '블룸', 'bloom', min: 0, max: 1),
         const PanelLabel('렌즈'),
         recipeSlider(c, '비네팅', 'vignette'),
+        const PanelLabel('렌즈 블러 (배경 흐리게)'),
+        if (c.models['depth'] != true)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Text('거리 AI 모델이 필요해요. 마스크 탭에서 받을 수 있어요.', style: TextStyle(color: textDim, fontSize: 12)),
+          )
+        else ...[
+          recipeSlider(c, '흐림 정도', 'lens_blur', min: 0, max: 1),
+          AdjustSlider(
+            label: c.recipe['lens_focus'] == null ? '초점 거리 (지금: 피사체)' : '초점 거리 (0 먼 곳 · 100 가까운 곳)',
+            value: (c.recipe['lens_focus'] as num?)?.toDouble() ?? 0.5,
+            min: 0,
+            max: 1,
+            display: (v) => c.recipe['lens_focus'] == null ? '자동' : '${(v * 100).round()}',
+            onChanged: (v) => c.edit((r) => r['lens_focus'] = v),
+            onChangeEnd: (_) => c.commitHistory(),
+          ),
+          if (c.recipe['lens_focus'] != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(onPressed: () => c.edit((r) => r.remove('lens_focus'), commit: true), child: const Text('피사체에 초점 맞추기')),
+              ),
+            ),
+        ],
         _hint,
       ]);
 }

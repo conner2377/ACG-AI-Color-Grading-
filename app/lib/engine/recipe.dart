@@ -63,6 +63,8 @@ const recipeRanges = <String, (double, double)>{
   'fade': (0, 1),
   'texture': (-1, 1),
   'noise_reduction': (0, 1),
+  'defringe': (0, 1),
+  'lens_blur': (0, 1),
   'color_noise_reduction': (0, 1),
   'halation': (0, 1),
   'bloom': (0, 1),

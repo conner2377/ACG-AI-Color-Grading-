@@ -93,7 +93,7 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
     use crate::mask::Shape;
     let shapes: Vec<&Shape> = r.masks.iter().flat_map(|m| m.components.iter().map(|c| &c.shape)).collect();
     let want = |f: fn(&Shape) -> bool| shapes.iter().any(|c| f(c));
-    if want(|c| matches!(c, Shape::Subject | Shape::Background)) && s.seg.as_ref().is_none_or(|g| g.subject.is_none()) && crate::ml::available(crate::ml::SUBJECT) {
+    if (want(|c| matches!(c, Shape::Subject | Shape::Background)) || (r.lens_blur > 0.0 && r.lens_focus.is_none())) && s.seg.as_ref().is_none_or(|g| g.subject.is_none()) && crate::ml::available(crate::ml::SUBJECT) {
         let g = crate::ml::subject(&io::linear_to_display(&s.preview)).unwrap_or_else(|_| empty_map());
         s.seg.get_or_insert_with(Default::default).subject = Some(g);
     }
@@ -101,7 +101,7 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
         let g = crate::ml::sky(&io::linear_to_display(&s.preview)).unwrap_or_else(|_| empty_map());
         s.seg.get_or_insert_with(Default::default).sky = Some(g);
     }
-    if want(|c| matches!(c, Shape::Depth { .. })) && s.seg.as_ref().is_none_or(|g| g.depth.is_none()) && crate::ml::available(crate::ml::DEPTH) {
+    if (r.lens_blur > 0.0 || want(|c| matches!(c, Shape::Depth { .. }))) && s.seg.as_ref().is_none_or(|g| g.depth.is_none()) && crate::ml::available(crate::ml::DEPTH) {
         let d = crate::ml::depth(&io::linear_to_display(&s.preview)).unwrap_or_else(|_| empty_map());
         s.seg.get_or_insert_with(Default::default).depth = Some(d);
     }

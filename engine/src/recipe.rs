@@ -56,6 +56,10 @@ pub struct Recipe {
     pub horizontal: f32,
     /// Remove purple/green color fringes along high-contrast edges (0..1).
     pub defringe: f32,
+    /// Lens blur strength (0..1), from the AI depth map; `lens_focus` = nearness kept sharp
+    /// (0 far .. 1 near), None = focus on the subject.
+    pub lens_blur: f32,
+    pub lens_focus: Option<f32>,
 
     // --- Light ---
     /// Exposure in stops (-5..5).
@@ -162,6 +166,8 @@ impl Default for Recipe {
             vertical: 0.0,
             horizontal: 0.0,
             defringe: 0.0,
+            lens_blur: 0.0,
+            lens_focus: None,
             cal_red_hue: 0.0,
             cal_red_sat: 0.0,
             cal_green_hue: 0.0,

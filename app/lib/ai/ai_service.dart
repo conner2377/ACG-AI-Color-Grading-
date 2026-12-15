@@ -116,7 +116,9 @@ what you don't change.
 Limits:
 - adjust (deltas): exposure ±1.5; contrast, highlights, shadows, whites, blacks, temperature,
   tint, vibrance, saturation, clarity, texture, dehaze, vignette ±0.8;
-  fade, grain, grain_size, halation, bloom, sharpen, noise_reduction 0..0.8.
+  fade, grain, grain_size, halation, bloom, sharpen, noise_reduction, defringe 0..0.8;
+  lens_blur 0..0.8 (blurs the background by distance, like a wide-open lens; only when the user
+  asks for bokeh / shallow depth / a portrait look).
 - hsl: 8 bands in order [red, orange, yellow, green, aqua, blue, purple, magenta],
   hue -45..45 degrees, sat -1..1, lum -1..1. Absolute values.
 - grade_*: hue 0..360, sat 0..1 (0.05-0.25 is already visible). Absolute values.
@@ -526,7 +528,7 @@ final aiAdjustRanges = <String, (double, double)>{
   for (final k in ['contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temperature', 'tint', 'vibrance',
       'saturation', 'clarity', 'texture', 'dehaze', 'vignette'])
     k: (-0.8, 0.8),
-  for (final k in ['fade', 'grain', 'grain_size', 'halation', 'bloom', 'sharpen', 'noise_reduction']) k: (-0.8, 0.8),
+  for (final k in ['fade', 'grain', 'grain_size', 'halation', 'bloom', 'sharpen', 'noise_reduction', 'defringe', 'lens_blur']) k: (-0.8, 0.8),
 };
 
 const _absoluteKeys = ['hsl', 'grade_shadows', 'grade_midtones', 'grade_highlights', 'curve', 'curve_r', 'curve_g', 'curve_b', 'monochrome', 'channel_mixer'];

@@ -15,6 +15,7 @@ pub mod local;
 pub mod lut;
 pub mod mask;
 pub mod matching;
+pub mod lensblur;
 pub mod ml;
 pub mod upright;
 pub mod pipeline;

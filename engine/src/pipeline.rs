@@ -567,6 +567,12 @@ pub fn apply_ctx(r: &Recipe, input: &Image, ctx: &Ctx) -> Image {
         let map = source_uv(r, src.width, src.height, out.width, out.height);
         crate::mask::apply_masks(&r.masks, &mut out, (sw / l, sh / l), &map, &ctx.seg);
     }
+    if r.lens_blur > 0.0 {
+        if let Some(d) = &ctx.seg.depth {
+            let map = source_uv(r, src.width, src.height, out.width, out.height);
+            crate::lensblur::apply(&mut out, r.lens_blur, r.lens_focus, d, ctx.seg.subject.as_ref(), &map);
+        }
+    }
     out
 }
 
