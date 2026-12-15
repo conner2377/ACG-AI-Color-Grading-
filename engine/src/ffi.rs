@@ -73,7 +73,9 @@ fn erase_keys(r: &Recipe) -> Vec<(String, &crate::erase::EraseLayer)> {
 /// Compute what the recipe needs and the session doesn't have yet: AI selections for
 /// masks, filled patches for erase layers (slow the first time only).
 fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
-    if s.seg.is_none() && r.masks.iter().any(|m| m.components.iter().any(|c| c.shape.needs_ai())) {
+    use crate::mask::Shape;
+    let shapes: Vec<&Shape> = r.masks.iter().flat_map(|m| m.components.iter().map(|c| &c.shape)).collect();
+    if s.seg.is_none() && shapes.iter().any(|c| matches!(c, Shape::Subject | Shape::Sky | Shape::Background)) {
         let disp = io::linear_to_display(&s.preview);
         let mut seg = crate::mask::Seg::default();
         if crate::ml::available(crate::ml::SUBJECT) {
@@ -82,7 +84,27 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
         if crate::ml::available(crate::ml::SKY) {
             seg.sky = crate::ml::sky(&disp).ok();
         }
+        seg.objects = s.seg.take().map(|g| g.objects).unwrap_or_default();
         s.seg = Some(seg);
+    }
+    if crate::ml::available(crate::ml::SUBJECT) {
+        for b in shapes.iter().filter_map(|c| c.object_box()) {
+            let seg = s.seg.get_or_insert_with(Default::default);
+            if seg.objects.iter().any(|(ob, _)| *ob == b) {
+                continue;
+            }
+            // Run the subject model on just the boxed part, at the preview's resolution.
+            let (pw, ph) = (s.preview.width as f32, s.preview.height as f32);
+            let (x0, y0) = ((b[0] * pw) as usize, (b[1] * ph) as usize);
+            let (x1, y1) = (((b[2] * pw).ceil() as usize).min(s.preview.width).max(x0 + 1), ((b[3] * ph).ceil() as usize).min(s.preview.height).max(y0 + 1));
+            let mut crop = Image { width: x1 - x0, height: y1 - y0, data: Vec::with_capacity((x1 - x0) * (y1 - y0)) };
+            for y in y0..y1 {
+                crop.data.extend_from_slice(&s.preview.data[y * s.preview.width + x0..y * s.preview.width + x1]);
+            }
+            let g = crate::ml::subject(&io::linear_to_display(&crop)).map_err(|e| format!("{e:#}"))?;
+            // Keyed by the requested box; the pixel-snapped crop differs by under a pixel.
+            seg.objects.push((b, g));
+        }
     }
     let keys = erase_keys(r);
     let mut base: Option<Image> = None;
@@ -384,11 +406,10 @@ pub unsafe extern "C" fn acg_render_mask(s: *mut Session, recipe_json: *const c_
     let c = ctx(s, &r);
     let out = crate::pipeline::apply_ctx(&r, &s.preview, &c);
     let (ow, oh) = (out.width, out.height);
-    let guide: Vec<f32> = out.data.iter().map(|&p| crate::color::luma(p)).collect();
     let (sw, sh) = (s.preview.width as f32, s.preview.height as f32);
     let l = sw.max(sh);
     let map = crate::pipeline::source_uv(&r, s.preview.width, s.preview.height, ow, oh);
-    let m = crate::mask::weights(&layer, ow, oh, (sw / l, sh / l), &map, &guide, &c.seg);
+    let m = crate::mask::weights(&layer, ow, oh, (sw / l, sh / l), &map, &out.data, &c.seg);
     s.thumb.clear();
     for v in m {
         s.thumb.extend_from_slice(&[255, 64, 96, (v.clamp(0.0, 1.0) * 150.0) as u8]);

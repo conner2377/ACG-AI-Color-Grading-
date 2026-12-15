@@ -539,16 +539,29 @@ class EditorController extends ChangeNotifier {
     'linear': '선형 그라디언트',
     'radial': '원형 그라디언트',
     'brush': '브러시',
+    'object': '물체 선택',
+    'color': '색 범위',
+    'luminance': '밝기 범위',
   };
 
   static Map<String, dynamic> newComponent(String type, {String op = 'add'}) => switch (type) {
         'linear' => {'type': 'linear', 'x0': 0.5, 'y0': 0.0, 'x1': 0.5, 'y1': 0.5, 'op': op},
         'radial' => {'type': 'radial', 'cx': 0.5, 'cy': 0.5, 'rx': 0.3, 'ry': 0.3, 'angle': 0.0, 'feather': 0.5, 'op': op},
         'brush' => {'type': 'brush', 'strokes': <dynamic>[], 'op': op},
+        'object' => {'type': 'object', 'x0': 0.3, 'y0': 0.3, 'x1': 0.7, 'y1': 0.7, 'op': op},
+        'color' => {'type': 'color', 'r': 0.5, 'g': 0.5, 'b': 0.5, 'range': 0.4, 'op': op},
+        'luminance' => {'type': 'luminance', 'lo': 0.6, 'hi': 1.0, 'feather': 0.1, 'op': op},
         _ => {'type': type, 'op': op},
       };
 
-  bool _needsAi(String type) => const ['subject', 'sky', 'background'].contains(type);
+  bool _needsAi(String type) => const ['subject', 'sky', 'background', 'object'].contains(type);
+
+  /// Change fields of the selected component of the selected mask.
+  void editComp(Map<String, dynamic> values, {bool commit = false}) => editMask((m) {
+        final comps = m['components'] as List;
+        if (comps.isEmpty) return;
+        (comps[selectedComp.clamp(0, comps.length - 1)] as Map).addAll(values);
+      }, commit: commit);
 
   void addMask(String type) {
     final list = [...masks.map(cloneRecipe), {'name': maskTypeNames[type] ?? '마스크', 'components': [newComponent(type)], 'adjust': <String, dynamic>{}}];

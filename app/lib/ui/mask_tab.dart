@@ -18,6 +18,9 @@ const _maskIcons = {
   'linear': Icons.gradient,
   'radial': Icons.radio_button_unchecked,
   'brush': Icons.brush_outlined,
+  'object': Icons.crop_free,
+  'color': Icons.colorize_outlined,
+  'luminance': Icons.brightness_6_outlined,
 };
 
 const _opNames = {'add': '더하기', 'subtract': '빼기', 'intersect': '겹치는 곳만'};
@@ -116,6 +119,48 @@ class MaskPanel extends StatelessWidget {
     );
   }
 
+  /// Color-grading wheel of the mask as two sliders (hue, strength).
+  List<Widget> _wheel(String label, String key) {
+    final w = ((c.currentMask?['adjust'] as Map?)?[key] as Map?) ?? const {};
+    void set(String f, double v) => c.editMask((m) {
+          final adj = (m['adjust'] ??= <String, dynamic>{}) as Map;
+          adj[key] = {...((adj[key] as Map?) ?? const {}), f: v};
+        });
+    return [
+      AdjustSlider(
+        label: '$label 색',
+        value: (w['hue'] as num?)?.toDouble() ?? 0,
+        min: 0,
+        max: 360,
+        reset: 0,
+        display: (v) => '${v.round()}°',
+        track: const LinearGradient(colors: [Colors.red, Colors.yellow, Colors.green, Colors.cyan, Colors.blue, Color(0xFFFF00FF), Colors.red]),
+        onChanged: (v) => set('hue', v),
+        onChangeEnd: (_) => c.commitHistory(),
+      ),
+      AdjustSlider(
+        label: '$label 세기',
+        value: (w['sat'] as num?)?.toDouble() ?? 0,
+        min: 0,
+        max: 1,
+        reset: 0,
+        onChanged: (v) => set('sat', v),
+        onChangeEnd: (_) => c.commitHistory(),
+      ),
+    ];
+  }
+
+  Widget _compSlider(String label, String key, double def, {double min = 0, double max = 1}) => AdjustSlider(
+        label: label,
+        value: (c.currentComp?[key] as num?)?.toDouble() ?? def,
+        min: min,
+        max: max,
+        reset: def,
+        display: (v) => '${(v * 100).round()}',
+        onChanged: (v) => c.editComp({key: v}),
+        onChangeEnd: (_) => c.commitHistory(),
+      );
+
   Future<void> _addMenu(BuildContext context, {required bool component}) async {
     final ops = component ? ['add', 'subtract', 'intersect'] : ['add'];
     final pick = await showModalBottomSheet<(String, String)>(
@@ -153,7 +198,7 @@ class MaskPanel extends StatelessWidget {
     final comps = (m?['components'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
     final comp = c.currentComp;
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      ModelCard(c: c, keys: const ['subject', 'sky'], text: '피사체·하늘·배경을 자동으로 고르려면 PC에서 돌아가는 작은 AI 모델이 필요해요. 사진은 밖으로 나가지 않아요. 그라디언트와 브러시는 모델 없이 바로 쓸 수 있어요.'),
+      ModelCard(c: c, keys: const ['subject', 'sky'], text: '피사체·하늘·배경·물체를 자동으로 고르려면 PC에서 돌아가는 작은 AI 모델이 필요해요. 사진은 밖으로 나가지 않아요. 그라디언트, 브러시, 색·밝기 범위는 모델 없이 바로 쓸 수 있어요.'),
       const PanelLabel('새 마스크'),
       _grid([
         for (final e in EditorController.maskTypeNames.entries)
@@ -193,6 +238,35 @@ class MaskPanel extends StatelessWidget {
           onChanged: (v) => c.editMask((m) => m['invert'] = v, commit: true),
         ),
         if (comp?['type'] == 'brush') ..._brushControls(c, eraser: true),
+        if (comp?['type'] == 'color') ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Row(children: [
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.white24),
+                  color: Color.from(alpha: 1, red: (comp!['r'] as num).toDouble(), green: (comp['g'] as num).toDouble(), blue: (comp['b'] as num).toDouble()),
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(child: Text('사진에서 고르고 싶은 색을 눌러요.', style: TextStyle(color: textDim, fontSize: 11.5))),
+            ]),
+          ),
+          _compSlider('범위 (좁게 ↔ 넓게)', 'range', 0.4),
+        ],
+        if (comp?['type'] == 'luminance') ...[
+          _compSlider('가장 어두운 쪽', 'lo', 0.6),
+          _compSlider('가장 밝은 쪽', 'hi', 1.0),
+          _compSlider('경계 부드럽게', 'feather', 0.1, max: 0.5),
+        ],
+        if (comp?['type'] == 'object')
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Text('고르고 싶은 물건을 사진 위에서 네모로 감싸듯 끌어 주세요. 안에서 AI가 물건만 골라요.', style: TextStyle(color: textDim, fontSize: 11.5)),
+          ),
         if (comp?['type'] == 'linear' || comp?['type'] == 'radial' || comp?['type'] == 'brush')
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -242,6 +316,10 @@ class MaskPanel extends StatelessWidget {
         _slider('디헤이즈', 'dehaze'),
         _slider('선명하게', 'sharpen', min: 0, max: 1),
         _slider('노이즈 줄이기', 'noise_reduction', min: 0, max: 1),
+        const PanelLabel('컬러 그레이딩'),
+        ..._wheel('어두운 곳', 'grade_shadows'),
+        ..._wheel('중간 톤', 'grade_midtones'),
+        ..._wheel('밝은 곳', 'grade_highlights'),
       ] else if (masks.isEmpty)
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 18, 16, 0),
@@ -413,6 +491,7 @@ class MaskCanvas extends StatefulWidget {
 
 class _MaskCanvasState extends State<MaskCanvas> {
   List<Offset> _stroke = []; // framed 0..1
+  Offset? _boxStart, _boxEnd; // framed 0..1, while drawing an object box
   String? _handle;
   Offset? _hover;
 
@@ -421,6 +500,31 @@ class _MaskCanvasState extends State<MaskCanvas> {
   GeoMap get _geo => GeoMap(c.recipe, (c.session?.width ?? 1).toDouble(), (c.session?.height ?? 1).toDouble());
 
   bool get _painting => widget.erase || c.currentComp?['type'] == 'brush';
+  bool get _boxing => !widget.erase && c.currentComp?['type'] == 'object';
+  bool get _picking => !widget.erase && c.currentComp?['type'] == 'color';
+
+  /// Pick the color under a framed point of the displayed photo for a color-range mask.
+  Future<void> _pick(Offset n) async {
+    final img = widget.image;
+    final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null || !mounted) return;
+    // Average a small square so noise doesn't decide the color.
+    final cx = (n.dx * img.width).round(), cy = (n.dy * img.height).round();
+    final rgb = [0.0, 0.0, 0.0];
+    var count = 0;
+    for (var y = cy - 2; y <= cy + 2; y++) {
+      for (var x = cx - 2; x <= cx + 2; x++) {
+        if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
+        final o = (y * img.width + x) * 4;
+        for (var k = 0; k < 3; k++) {
+          rgb[k] += data.getUint8(o + k) / 255;
+        }
+        count++;
+      }
+    }
+    if (count == 0) return;
+    c.editComp({'r': rgb[0] / count, 'g': rgb[1] / count, 'b': rgb[2] / count}, commit: true);
+  }
 
   /// Handles of the selected gradient, in framed 0..1 coordinates.
   Map<String, Offset> _handles() {
@@ -490,11 +594,14 @@ class _MaskCanvasState extends State<MaskCanvas> {
       final brushPx = c.brushSize * _geo.longSideInFramedWidths * rect.width;
 
       return MouseRegion(
-        cursor: _painting ? SystemMouseCursors.precise : SystemMouseCursors.basic,
+        cursor: _painting || _boxing || _picking ? SystemMouseCursors.precise : SystemMouseCursors.basic,
         onHover: (e) => setState(() => _hover = e.localPosition),
         onExit: (_) => setState(() => _hover = null),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTapUp: (d) {
+            if (_picking) _pick(toN(d.localPosition));
+          },
           onPanStart: (d) {
             final p = d.localPosition;
             _handle = null;
@@ -503,12 +610,15 @@ class _MaskCanvasState extends State<MaskCanvas> {
               if ((hp - p).distance < 18) _handle = e.key;
             }
             if (_handle == null && _painting && (widget.erase || c.currentMask != null)) _stroke = [toN(p)];
+            if (_handle == null && _boxing) _boxStart = _boxEnd = toN(p);
             setState(() {});
           },
           onPanUpdate: (d) {
             final p = d.localPosition;
             if (_handle != null) {
               _drag(_handle!, toN(p));
+            } else if (_boxStart != null) {
+              _boxEnd = toN(p);
             } else if (_stroke.isNotEmpty) {
               // Keep points about a quarter brush apart.
               final last = Offset(rect.left + _stroke.last.dx * rect.width, rect.top + _stroke.last.dy * rect.height);
@@ -519,6 +629,17 @@ class _MaskCanvasState extends State<MaskCanvas> {
           onPanEnd: (_) {
             if (_handle != null) {
               c.commitHistory();
+            } else if (_boxStart != null) {
+              final g = _geo;
+              final a = g.toSource(_boxStart!), b = g.toSource(_boxEnd!);
+              _boxStart = _boxEnd = null;
+              if ((a - b).distance > 0.01) {
+                c.busyUntilRender('AI가 물체를 찾는 중…');
+                c.editComp({
+                  'x0': math.min(a.dx, b.dx), 'y0': math.min(a.dy, b.dy),
+                  'x1': math.max(a.dx, b.dx), 'y1': math.max(a.dy, b.dy),
+                }, commit: true);
+              }
             } else if (_stroke.isNotEmpty) {
               final g = _geo;
               final pts = [for (final s in _stroke) g.toSource(s)].map((o) => [o.dx, o.dy]).toList();
@@ -542,6 +663,7 @@ class _MaskCanvasState extends State<MaskCanvas> {
               overlay: widget.erase ? null : c.maskOverlay,
               handles: handles,
               linear: c.currentComp?['type'] == 'linear' && !widget.erase,
+              box: _boxStart != null ? Rect.fromPoints(_boxStart!, _boxEnd!) : null,
               stroke: _stroke,
               brushPx: brushPx,
               hover: _painting ? _hover : null,
@@ -560,6 +682,7 @@ class _MaskPainter extends CustomPainter {
     required this.overlay,
     required this.handles,
     required this.linear,
+    required this.box,
     required this.stroke,
     required this.brushPx,
     required this.hover,
@@ -569,6 +692,7 @@ class _MaskPainter extends CustomPainter {
   final ui.Image? overlay;
   final Map<String, Offset> handles;
   final bool linear;
+  final Rect? box;
   final List<Offset> stroke;
   final double brushPx;
   final Offset? hover;
@@ -595,6 +719,10 @@ class _MaskPainter extends CustomPainter {
       }
       if (stroke.length == 1) path.lineTo(_p(stroke.first).dx + 0.1, _p(stroke.first).dy);
       canvas.drawPath(path, paint);
+    }
+    final bx = box;
+    if (bx != null) {
+      canvas.drawRect(Rect.fromPoints(_p(bx.topLeft), _p(bx.bottomRight)), Paint()..style = PaintingStyle.stroke..color = accent..strokeWidth = 1.5);
     }
     final h = hover;
     if (h != null) {

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::color::*;
 use crate::pipeline::Image;
-use crate::recipe::Recipe;
+use crate::recipe::{Recipe, ToneWheel};
 
 /// Adjustments a mask can carry (all -1..1 like the global ones, exposure in stops).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -34,6 +34,10 @@ pub struct LocalAdjust {
     pub dehaze: f32,
     pub sharpen: f32,
     pub noise_reduction: f32,
+    /// Color grading inside the mask, like the global wheels.
+    pub grade_shadows: ToneWheel,
+    pub grade_midtones: ToneWheel,
+    pub grade_highlights: ToneWheel,
 }
 
 impl LocalAdjust {
@@ -59,6 +63,9 @@ impl LocalAdjust {
             sharpen: self.sharpen.max(0.0),
             noise_reduction: self.noise_reduction.max(0.0),
             skin_protect: 0.0,
+            grade_shadows: self.grade_shadows,
+            grade_midtones: self.grade_midtones,
+            grade_highlights: self.grade_highlights,
             ..Default::default()
         }
     }
@@ -106,11 +113,32 @@ pub enum Shape {
     Subject,
     Sky,
     Background,
+    /// AI selection of the main thing inside a box the user drew (normalized photo coords).
+    Object { x0: f32, y0: f32, x1: f32, y1: f32 },
+    /// Pixels close to a picked color (display sRGB 0..1); `range` 0 narrow .. 1 wide.
+    Color { r: f32, g: f32, b: f32, #[serde(default = "half")] range: f32 },
+    /// Pixels whose brightness (display 0..1) is within lo..hi, with a soft `feather` edge.
+    Luminance { lo: f32, hi: f32, #[serde(default = "tenth")] feather: f32 },
+}
+
+fn tenth() -> f32 {
+    0.1
 }
 
 impl Shape {
     pub fn needs_ai(&self) -> bool {
-        matches!(self, Shape::Subject | Shape::Sky | Shape::Background)
+        matches!(self, Shape::Subject | Shape::Sky | Shape::Background | Shape::Object { .. })
+    }
+
+    /// Object box ordered and clamped to the photo, or None for other shapes / empty boxes.
+    pub fn object_box(&self) -> Option<[f32; 4]> {
+        match *self {
+            Shape::Object { x0, y0, x1, y1 } => {
+                let b = [x0.min(x1).max(0.0), y0.min(y1).max(0.0), x0.max(x1).min(1.0), y0.max(y1).min(1.0)];
+                (b[2] - b[0] > 0.005 && b[3] - b[1] > 0.005).then_some(b)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -179,6 +207,8 @@ impl Gray {
 pub struct Seg {
     pub subject: Option<Gray>,
     pub sky: Option<Gray>,
+    /// Object selections: box (normalized photo coords) and the selection inside it.
+    pub objects: Vec<([f32; 4], Gray)>,
 }
 
 /// Brush strokes prepared in "long-side" units (x = u * W / L, y = v * H / L).
@@ -274,17 +304,19 @@ fn shape_at(shape: &Shape, brush: Option<&Brush>, u: f32, v: f32, aspect: (f32, 
 }
 
 /// Mask weights (0..1) on the output grid. `src_uv` maps an output pixel to normalized
-/// coordinates in the original photo; `guide` is the output's luminance (to snap AI
-/// selections to real edges).
+/// coordinates in the original photo; `px` is the display-encoded output (for color and
+/// brightness ranges, and to snap AI selections to real edges).
 pub fn weights(
     layer: &MaskLayer,
     w: usize,
     h: usize,
     src_aspect: (f32, f32),
     src_uv: &(dyn Fn(usize, usize) -> (f32, f32) + Sync),
-    guide: &[f32],
+    px: &[Rgb],
     seg: &Seg,
 ) -> Vec<f32> {
+    let guide: Vec<f32> = px.par_iter().map(|&c| luma(c)).collect();
+    let snap = |raw: Vec<f32>| crate::local::guided_by(&guide, &raw, w, h, (w.max(h) / 300).max(2), 1e-3);
     let mut m: Option<Vec<f32>> = None;
     for comp in &layer.components {
         let brush = match &comp.shape {
@@ -299,14 +331,47 @@ pub fn weights(
                     Some(g) => {
                         let raw: Vec<f32> = (0..w * h).into_par_iter().map(|i| { let (u, v) = src_uv(i % w, i / w); g.sample(u, v) }).collect();
                         // The model sees a small image: snap its soft edge to the photo's real edges.
-                        let r = (w.max(h) / 300).max(2);
-                        let mut q = crate::local::guided_by(guide, &raw, w, h, r, 1e-3);
+                        let mut q = snap(raw);
                         if matches!(comp.shape, Shape::Background) {
                             q.par_iter_mut().for_each(|v| *v = 1.0 - *v);
                         }
                         q
                     }
                 }
+            }
+            Shape::Object { .. } => {
+                let b = comp.shape.object_box();
+                match seg.objects.iter().find(|(ob, _)| Some(*ob) == b) {
+                    None => vec![0.0; w * h],
+                    Some((b, g)) => snap(
+                        (0..w * h)
+                            .into_par_iter()
+                            .map(|i| {
+                                let (u, v) = src_uv(i % w, i / w);
+                                if u < b[0] || u > b[2] || v < b[1] || v > b[3] {
+                                    return 0.0;
+                                }
+                                g.sample((u - b[0]) / (b[2] - b[0]), (v - b[1]) / (b[3] - b[1]))
+                            })
+                            .collect(),
+                    ),
+                }
+            }
+            Shape::Color { r, g, b, range } => {
+                let t = linear_to_oklab([*r, *g, *b].map(srgb_to_linear));
+                let reach = 0.02 + range.clamp(0.0, 1.0) * 0.2;
+                px.par_iter()
+                    .map(|&c| {
+                        let q = linear_to_oklab(c.map(srgb_to_linear));
+                        // Hue/chroma matter most; brightness counts a little.
+                        let d = ((q[1] - t[1]).powi(2) + (q[2] - t[2]).powi(2) + 0.1 * (q[0] - t[0]).powi(2)).sqrt();
+                        1.0 - smoothstep(reach * 0.5, reach, d)
+                    })
+                    .collect()
+            }
+            Shape::Luminance { lo, hi, feather } => {
+                let f = feather.clamp(0.001, 1.0);
+                guide.par_iter().map(|&y| smoothstep(lo - f, *lo, y) * (1.0 - smoothstep(*hi, hi + f, y))).collect()
             }
             shape => (0..w * h)
                 .into_par_iter()
@@ -355,8 +420,7 @@ pub fn apply_masks(
         if layer.hidden || layer.adjust.is_neutral() || layer.amount <= 0.0 || layer.components.is_empty() {
             continue;
         }
-        let guide: Vec<f32> = out.data.par_iter().map(|&c| luma(c)).collect();
-        let m = weights(layer, w, h, src_aspect, src_uv, &guide, seg);
+        let m = weights(layer, w, h, src_aspect, src_uv, &out.data, seg);
         if m.iter().all(|&v| v < 1e-4) {
             continue;
         }
@@ -381,6 +445,18 @@ mod tests {
     }
 
     #[test]
+    fn color_and_brightness_ranges() {
+        let (w, h) = (3, 1);
+        let px = vec![[0.9, 0.1, 0.1], [0.1, 0.2, 0.9], [0.5, 0.5, 0.5]];
+        let f = ident(w, h);
+        let layer = |shape| MaskLayer { components: vec![Component { shape, op: Op::Add }], ..Default::default() };
+        let m = weights(&layer(Shape::Color { r: 0.85, g: 0.12, b: 0.1, range: 0.3 }), w, h, (1.0, 0.3), &f, &px, &Seg::default());
+        assert!(m[0] > 0.9 && m[1] < 0.01 && m[2] < 0.01, "{m:?}");
+        let m = weights(&layer(Shape::Luminance { lo: 0.4, hi: 0.6, feather: 0.05 }), w, h, (1.0, 0.3), &f, &px, &Seg::default());
+        assert!(m[2] > 0.9 && m[1] < 0.01, "{m:?}");
+    }
+
+    #[test]
     fn json_roundtrip() {
         let j = r#"{"name":"하늘","components":[{"type":"linear","x0":0.5,"y0":0,"x1":0.5,"y1":0.5},
             {"type":"subject","op":"subtract"},{"type":"brush","strokes":[{"points":[[0.1,0.1]],"radius":0.05}]}],
@@ -397,7 +473,7 @@ mod tests {
     fn shapes_fall_off() {
         let (w, h) = (40, 20);
         let f = ident(w, h);
-        let g = vec![0.5; w * h];
+        let g = vec![[0.5f32; 3]; w * h];
         let lin = MaskLayer { components: vec![Component { shape: Shape::Linear { x0: 0.5, y0: 0.0, x1: 0.5, y1: 1.0 }, op: Op::Add }], ..Default::default() };
         let m = weights(&lin, w, h, (1.0, 0.5), &f, &g, &Seg::default());
         assert!(m[0] > 0.95 && m[(h - 1) * w] < 0.05);
