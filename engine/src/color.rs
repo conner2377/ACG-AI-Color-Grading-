@@ -179,18 +179,40 @@ pub fn hsl_hue_to_oklab_hue(h: f32) -> f32 {
 }
 
 /// Soft skin-tone likelihood (0..1) from an OKLab color.
+///
+/// Human skin of every tone sits on one narrow hue band (the "skin tone line" of a
+/// vectorscope); what differs between people is mostly lightness and chroma. The window
+/// is therefore narrow in hue but wide in lightness and chroma, so very fair (low chroma,
+/// light) and deep (dark, low chroma) skin are protected as well as medium skin. Checked
+/// against the 10 swatches of the Monk Skin Tone scale in the tests below.
 #[inline]
 pub fn skin_weight(lab: Rgb) -> f32 {
     let c = (lab[1] * lab[1] + lab[2] * lab[2]).sqrt();
-    if c < 0.015 {
+    if c < 0.005 {
         return 0.0;
     }
     let h = lab[2].atan2(lab[1]).to_degrees();
-    // Skin tones of all ethnicities cluster around OKLab hue ~40-75 deg, moderate chroma.
-    let hw = smoothstep(18.0, 38.0, h) * (1.0 - smoothstep(72.0, 90.0, h));
-    let cw = smoothstep(0.015, 0.035, c) * (1.0 - smoothstep(0.16, 0.22, c));
-    let lw = smoothstep(0.25, 0.4, lab[0]) * (1.0 - smoothstep(0.9, 0.98, lab[0]));
+    let hw = smoothstep(18.0, 38.0, h) * (1.0 - smoothstep(86.0, 98.0, h));
+    let cw = smoothstep(0.005, 0.016, c) * (1.0 - smoothstep(0.16, 0.22, c));
+    let lw = smoothstep(0.17, 0.30, lab[0]) * (1.0 - smoothstep(0.96, 0.995, lab[0]));
     hw * cw * lw
+}
+
+/// Mean OKLab lightness of skin pixels mapped to a coarse, descriptive band of how light
+/// the skin APPEARS in this photo (exposure and light change it, so it is a hint for
+/// protecting the person's real tone, never a target to normalize toward).
+pub fn skin_depth_band(skin_l: f32) -> &'static str {
+    if skin_l <= 0.0 {
+        "none"
+    } else if skin_l < 0.47 {
+        "deep"
+    } else if skin_l < 0.62 {
+        "medium-deep"
+    } else if skin_l < 0.78 {
+        "medium"
+    } else {
+        "light"
+    }
 }
 
 #[cfg(test)]
@@ -207,5 +229,24 @@ mod oklab_tests {
         let skin = linear_to_oklab([srgb_to_linear(0.87), srgb_to_linear(0.67), srgb_to_linear(0.55)]);
         assert!(skin_weight(skin) > 0.5, "{}", skin_weight(skin));
         assert!(skin_weight(linear_to_oklab([0.05, 0.6, 0.05])) < 0.05);
+        // Saturated blue and neutral grey are not skin.
+        assert!(skin_weight(linear_to_oklab([0.05, 0.1, 0.7])) < 0.05);
+        assert!(skin_weight(linear_to_oklab([0.4, 0.4, 0.4])) < 0.05);
+    }
+
+    /// Approximate swatches of the Monk Skin Tone scale (MST 1..10, Google / Ellis Monk).
+    /// The old window missed both ends (MST 1-4 and 9-10), so very fair and deep skin got
+    /// no protection from grading. Every swatch must now count as skin.
+    #[test]
+    fn skin_weight_covers_monk_scale() {
+        let mst = [
+            0xf6ede4u32, 0xf3e7db, 0xf7ead0, 0xeadaba, 0xd7bd96, 0xa07e56, 0x825c43, 0x604134, 0x3a312a, 0x292420,
+        ];
+        for (i, hex) in mst.iter().enumerate() {
+            let c = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map(|v| srgb_to_linear(v as f32 / 255.0));
+            let w = skin_weight(linear_to_oklab(c));
+            let min = if i == 0 || i == 9 { 0.3 } else { 0.5 };
+            assert!(w >= min, "MST {} weight {}", i + 1, w);
+        }
     }
 }

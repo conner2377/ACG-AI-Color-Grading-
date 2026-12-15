@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/recipe.dart';
+import 'knowledge.dart';
 
 enum AiProvider { gemini, claude, openai }
 
@@ -144,6 +145,11 @@ How a professional finishes a photo (follow this):
   highlights, crushed blacks and over-saturated colors, so aim for the look, not extremes.
 - If the user asks for a mood (film, cinematic, infrared, flash, warm, moody), commit to it
   with these tools.
+- When a <knowledge> block is given, it holds verified, sourced techniques for this style and
+  this photo (including skin-tone rules). Base your choices on it, but choose the amounts
+  yourself for this photo. Skin rules always win over style rules.
+- Skin of every tone sits on the same hue line; people differ in lightness and saturation.
+  Never lighten, darken, desaturate or re-hue a person's skin toward some other tone.
 - Before answering, picture the result: would a professional retoucher sign it? If it would
   look overdone, muddy, flat or color-cast, reduce it.
 ''';
@@ -190,8 +196,15 @@ Future<String> fetchGuideText(String url) async {
 }
 
 class AiService {
-  AiService(this.settings);
+  AiService(this.settings, {this.knowledge});
   final AiSettings settings;
+
+  /// Curated grading knowledge; the entries that fit the request and photo go into the
+  /// prompt (see knowledge.dart). Null = no knowledge base.
+  final KnowledgeBase? knowledge;
+
+  KbRetrieval? _retrieve(String query, Map<String, dynamic>? stats) =>
+      knowledge == null || stats == null ? null : knowledge!.retrieve(request: query, stats: stats);
 
   /// Ask the model to analyze the photo and decide the edit itself: 3 variations of
   /// slider deltas + optional HSL / grading / curve values.
@@ -220,11 +233,14 @@ class AiService {
           'Reproduce its palette, contrast and mood with the controls, and set "reference_match" '
           '(0.2-0.6) on each variation so the engine also blends an exact color match.');
     }
+    final kb = _retrieve(
+        [request, if (guideText != null) guideText.substring(0, guideText.length.clamp(0, 2000))].join(' '), stats);
+    if (kb != null && !kb.isEmpty) buf.writeln(kb.toPrompt());
     buf.writeln(request.trim().isEmpty
         ? 'User request: (none) 사진을 분석해서 가장 좋아 보이도록 전문가처럼 보정해 주세요.'
         : 'User request: $request');
     final text = await _ask(_systemPrompt, buf.toString(), [imageB64, ?referenceImageB64]);
-    return AiPlan.fromJson(_extractJson(text));
+    return AiPlan.fromJson(_extractJson(text))..knowledge = kb?.titles ?? const [];
   }
 
   /// Second pass (RetouchLLM-style feedback loop): the model sees before/after and corrects.
@@ -234,14 +250,17 @@ class AiService {
     required Map<String, dynamic> currentRecipe,
     String request = '',
     String followUp = '',
+    Map<String, dynamic>? stats,
   }) async {
     _checkKey();
     final r = cloneRecipe(currentRecipe)..remove('lut');
-    final prompt = 'Current edit values: ${jsonEncode(r)}\n'
+    final kb = _retrieve('$request $followUp', stats);
+    final prompt = '${kb == null || kb.isEmpty ? '' : kb.toPrompt()}'
+        'Current edit values: ${jsonEncode(r)}\n'
         'Original request: ${request.trim().isEmpty ? '(none) 가장 좋아 보이게' : request}\n'
         '${followUp.trim().isEmpty ? 'No follow-up: just review and polish.' : 'FOLLOW-UP request on the current edit: $followUp'}';
     final text = await _ask('$_systemPrompt\n$_refinePrompt', prompt, [beforeB64, afterB64]);
-    return AiPlan.fromJson(_extractJson(text), max: 1);
+    return AiPlan.fromJson(_extractJson(text), max: 1)..knowledge = kb?.titles ?? const [];
   }
 
   void _checkKey() {
@@ -418,6 +437,9 @@ class AiPlan {
   AiPlan(this.analysis, this.variations);
   final String analysis;
   final List<AiVariation> variations;
+
+  /// Titles of the knowledge-base entries the model was given (for the UI).
+  List<String> knowledge = const [];
 
   factory AiPlan.fromJson(Map<String, dynamic> j, {int max = 4}) {
     double n(dynamic v, double d) => v is num ? v.toDouble() : d;

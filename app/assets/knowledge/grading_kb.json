@@ -1,0 +1,1043 @@
+{
+ "version": 1,
+ "about": "Curated, sourced color-grading knowledge for ACG's AI. Entries are PRINCIPLES that tell the AI how to set its own values for the photo in front of it, not presets to copy. Credibility: A = manufacturer technical data, standards, academic or professional textbooks; B = official software documentation or established industry publications/educators; C = widely used community practice (popular, consistent across many tutorials, but not formally verified). Control names match the editor (adjust deltas, 8 HSL bands red/orange/yellow/green/aqua/blue/purple/magenta, grade_* wheels with HSL hue 0-360, curve).",
+ "entries": [
+  {
+   "id": "core.workflow",
+   "kind": "core",
+   "title_ko": "기본 작업 순서: 교정 후 스타일",
+   "always": true,
+   "principles": [
+    "Primary correction first (exposure, black/white points, white balance, contrast), then secondary fixes (specific colors), then the look. A look laid on an uncorrected image amplifies its problems.",
+    "Judge neutrals and memory colors (skin, sky, foliage) before styling; viewers forgive stylized backgrounds but not wrong skin.",
+    "Few moderate moves beat many strong ones; re-check skin and highlight clipping after every styling step."
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Alexis Van Hurkman, Color Correction Handbook, 2nd ed. (Peachpit, 2013)",
+     "url": "https://www.pearson.com/en-us/subject-catalog/p/Van-Hurkman-Color-Correction-Handbook-Professional-Techniques-for-Video-and-Cinema-2nd-Edition/P200000000661/9780321929662",
+     "type": "textbook"
+    },
+    {
+     "title": "Adobe: Color Grading in Lightroom (introduction)",
+     "url": "https://blog.adobe.com/en/publish/2020/10/20/introducing-color-grading",
+     "type": "official-docs"
+    }
+   ]
+  },
+  {
+   "id": "skin.universal",
+   "kind": "skin",
+   "title_ko": "피부톤 공통 원칙 (스킨톤 라인)",
+   "when": {
+    "skin_min": 0.01
+   },
+   "triggers": [
+    "피부",
+    "인물",
+    "얼굴",
+    "portrait",
+    "skin",
+    "사람",
+    "셀카",
+    "프로필"
+   ],
+   "principles": [
+    "Skin of every ethnicity falls on nearly the same hue: the vectorscope 'skin tone line' (the I-line, roughly between red and yellow). People differ mainly in lightness and saturation, not hue. So the job is to keep each person's hue on that line and keep their own lightness and saturation, not to move everyone toward one 'ideal' tone.",
+    "Any grade that pulls skin off the line reads as sick (green/grey), sunburnt (magenta/red) or fake tan (orange). Check skin after every grading move.",
+    "Separate skin from the look: put teal/cool or saturated styling into backgrounds and shadows, and keep skin near its corrected hue (the editor's skin protection helps, but don't fight it)."
+   ],
+   "controls": [
+    "orange band hue within +-8 and sat within +-0.2; red band hue within +-6 unless the user asks for a stylized look.",
+    "grade_midtones sat <= 0.12 when a face fills the frame; push complementary colors into grade_shadows instead.",
+    "Fix casts with temperature/tint first (global), then the orange band, never with heavy saturation."
+   ],
+   "avoid": [
+    "Global saturation boosts on portraits (use vibrance, which spares skin)",
+    "Green tint on skin from cool/teal grades",
+    "Making skin lighter or darker than it really is to 'fix' it"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Van Hurkman, Color Correction Handbook, ch. 8 'Memory Colors: Skin Tone, Skies, and Foliage'",
+     "url": "https://www.oreilly.com/library/view/color-correction-handbook/9780133435566/",
+     "type": "textbook"
+    },
+    {
+     "title": "Adobe Lightroom Classic: Analyze colors and skin tones using Vectorscope (Skin Tone Indicator line)",
+     "url": "https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/analyze-color-tones-using-vectorscope.html",
+     "type": "official-docs"
+    },
+    {
+     "title": "Kdenlive docs: Vectorscope I and Q lines",
+     "url": "https://docs.kdenlive.org/en/tips_and_tricks/scopes/vectorscope_i_and_q_lines.html",
+     "type": "official-docs"
+    }
+   ]
+  },
+  {
+   "id": "skin.deep",
+   "kind": "skin",
+   "title_ko": "깊은/어두운 피부톤 보정",
+   "when": {
+    "skin_min": 0.01,
+    "skin_depth": [
+     "deep",
+     "medium-deep"
+    ]
+   },
+   "triggers": [
+    "어두운 피부",
+    "흑인",
+    "갈색 피부",
+    "dark skin",
+    "deep skin",
+    "melanin",
+    "멜라닌"
+   ],
+   "principles": [
+    "Expose and judge for the skin, not the background. Do not brighten deep skin to an 'average' face value: historic film and auto-exposure calibrated on light skin (Kodak's 'Shirley card') made dark skin look washed out or muddy, and modern camera makers explicitly correct for it.",
+    "Deep skin carries rich warm/red/golden undertones; desaturating it makes it ashy or grey. If skin looks ashy, add a little warmth rather than exposure.",
+    "Heavy contrast and crushed blacks make dark skin look darker than it is and lose detail; specular highlights (forehead, cheeks) blow out easily and look grey/white."
+   ],
+   "controls": [
+    "Prefer shadows +0.1..+0.3 (local) over exposure to open faces; keep blacks >= -0.1 near skin.",
+    "highlights -0.1..-0.3 to hold specular shine; contrast at most +0.15, or a gentle S-curve.",
+    "orange/red band sat 0..+0.1 at most (styles made for light skin often over-saturate red/orange); orange band lum within +-0.15 so the person's real tone is kept.",
+    "temperature: neutral to slightly warm if skin reads grey; never cool enough to push skin toward green/blue."
+   ],
+   "avoid": [
+    "Raising orange luminance to 'brighten' skin",
+    "Desaturated/bleach looks applied at full strength to skin",
+    "Strong fade/matte that greys out dark skin"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Lorna Roth, 'Looking at Shirley, the Ultimate Norm: Colour Balance, Image Technologies, and Cognitive Equity', Canadian Journal of Communication 34(1), 2009",
+     "url": "https://www.npr.org/transcripts/363517842",
+     "type": "academic (via NPR interview)"
+    },
+    {
+     "title": "Google: Image equity / Real Tone (auto-exposure, white balance and stray light washing out darker skin)",
+     "url": "https://blog.google/products-and-platforms/devices/pixel/image-equity-real-tone-pixel-6-photos/",
+     "type": "industry-engineering"
+    },
+    {
+     "title": "Google: Monk Skin Tone Scale (10-tone inclusive scale)",
+     "url": "https://blog.google/technology/ai/monk-skin-tone-scale/",
+     "type": "industry-research"
+    },
+    {
+     "title": "HoneyBook: How to edit melanated skin",
+     "url": "https://www.honeybook.com/blog/how-to-edit-melanated-skin",
+     "type": "community"
+    }
+   ]
+  },
+  {
+   "id": "skin.light",
+   "kind": "skin",
+   "title_ko": "밝은 피부톤 보정",
+   "when": {
+    "skin_min": 0.01,
+    "skin_depth": [
+     "light"
+    ]
+   },
+   "triggers": [
+    "하얀 피부",
+    "흰 피부",
+    "fair skin",
+    "pale"
+   ],
+   "principles": [
+    "Fair skin clips first and shows redness/blotches; it turns pink-magenta with warm/magenta grades and grey-blue with cool grades.",
+    "Keep texture in the brightest skin: recover highlights before adding exposure. Do not 'whiten' it further; very bright low-chroma skin looks lifeless."
+   ],
+   "controls": [
+    "highlights -0.1..-0.35 and whites <= 0 when the face is near clipping (check p95/p99).",
+    "red band sat -0.05..-0.2 to calm blotchy redness; red/orange band hue 0..+5 (toward orange) if skin is too pink.",
+    "tint: if skin reads magenta, small negative tint; if green, small positive."
+   ],
+   "avoid": [
+    "Raising orange luminance or exposure until skin loses detail",
+    "Strong magenta highlight grades on faces"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Van Hurkman, Color Correction Handbook, ch. 8 (skin tone hue and saturation ranges)",
+     "url": "https://www.oreilly.com/library/view/color-correction-handbook/9780133435566/",
+     "type": "textbook"
+    },
+    {
+     "title": "Envato Tuts+: How to use the orange slider on portrait photos in Lightroom Classic",
+     "url": "https://photography.tutsplus.com/tutorials/how-to-use-the-orange-slider-on-portrait-photos-using-lightroom-classic--cms-40946",
+     "type": "educator"
+    }
+   ]
+  },
+  {
+   "id": "skin.medium",
+   "kind": "skin",
+   "title_ko": "중간 피부톤(황·올리브 언더톤) 보정",
+   "when": {
+    "skin_min": 0.01,
+    "skin_depth": [
+     "medium",
+     "medium-deep"
+    ]
+   },
+   "triggers": [
+    "동양인",
+    "아시아",
+    "황인",
+    "올리브",
+    "olive skin",
+    "asian"
+   ],
+   "principles": [
+    "Medium skin often has yellow or olive undertones. Cool, teal or green-leaning grades push it sallow (yellow-green); fix that with tint toward magenta a little, not by bleaching it pinker.",
+    "Over-brightening and over-whitening (a popular 'bright skin' trend) flattens the face; keep the person's own lightness, lift only shadows on the face if needed."
+   ],
+   "controls": [
+    "yellow band sat -0.05..-0.15 if skin looks jaundiced; orange band hue -3..+5 only.",
+    "tint +0.02..+0.06 if the skin reads green-yellow; avoid grade_midtones in the green-cyan range (150-200) on faces."
+   ],
+   "avoid": [
+    "Pushing orange lum high to whiten skin",
+    "Green-leaning midtone grades on faces"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Van Hurkman, Color Correction Handbook, ch. 8",
+     "url": "https://www.oreilly.com/library/view/color-correction-handbook/9780133435566/",
+     "type": "textbook"
+    },
+    {
+     "title": "Google: Monk Skin Tone Scale",
+     "url": "https://blog.google/technology/ai/monk-skin-tone-scale/",
+     "type": "industry-research"
+    }
+   ]
+  },
+  {
+   "id": "skin.cast",
+   "kind": "skin",
+   "title_ko": "피부에 묻은 주변광 색 (잔디 반사·형광등)",
+   "when": {
+    "skin_min": 0.01,
+    "cast_abs_min": 0.012
+   },
+   "triggers": [
+    "형광등",
+    "실내",
+    "잔디",
+    "초록빛",
+    "녹색 끼",
+    "green cast"
+   ],
+   "principles": [
+    "Skin picks up color from surroundings: green from grass or foliage, blue from shade/sky, orange from tungsten, green-magenta spikes from fluorescent/LED. Neutralize the cast with white balance first; the skin should then sit back on the skin line."
+   ],
+   "controls": [
+    "temperature/tint to neutralize, judged on whites/greys and skin together",
+    "orange band hue small corrections only after WB"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "HoneyBook: How to edit melanated skin (reflections and undertones)",
+     "url": "https://www.honeybook.com/blog/how-to-edit-melanated-skin",
+     "type": "community"
+    },
+    {
+     "title": "Adobe: White balance in photography",
+     "url": "https://www.adobe.com/creativecloud/photography/discover/white-balance.html",
+     "type": "official-docs"
+    }
+   ]
+  },
+  {
+   "id": "fix.highlights",
+   "kind": "correction",
+   "title_ko": "날아간 하이라이트 복구",
+   "when": {
+    "clipped_min": 0.02
+   },
+   "principles": [
+    "Recover highlights before any brightening; once a channel clips, color shifts (skies go cyan, skin goes yellow-white). Lower whites to set the end point, then highlights to bring texture back."
+   ],
+   "controls": [
+    "highlights -0.2..-0.6, whites -0.1..-0.3, no positive exposure unless the midtones are dark",
+    "dehaze <= 0.15 in bright skies (it increases clipping)"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Adobe: Light adjustments (exposure, highlights, whites)",
+     "url": "https://www.adobe.com/creativecloud/photography/discover/light-adjustments.html",
+     "type": "official-docs"
+    }
+   ]
+  },
+  {
+   "id": "fix.lowkey",
+   "kind": "correction",
+   "title_ko": "어둡게 찍힌 사진 살리기",
+   "when": {
+    "p50_max": 0.22,
+    "scene_not": [
+     "Night"
+    ]
+   },
+   "principles": [
+    "Open shadows locally before raising global exposure, so highlights and mood stay. Raise blacks only slightly: lifted blacks look flat and noisy.",
+    "Dark photos show noise; add noise reduction instead of clarity."
+   ],
+   "controls": [
+    "shadows +0.2..+0.5, exposure +0.1..+0.5, noise_reduction 0.1..0.3, clarity <= 0.1"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Van Hurkman, Color Correction Handbook, ch. 3 (contrast adjustments)",
+     "url": "https://www.oreilly.com/library/view/color-correction-handbook/9780133435566/",
+     "type": "textbook"
+    }
+   ]
+  },
+  {
+   "id": "fix.flat",
+   "kind": "correction",
+   "title_ko": "뿌옇고 밋밋한 사진",
+   "when": {
+    "range_max": 0.5
+   },
+   "principles": [
+    "A flat histogram needs end points first (blacks/whites), then midtone contrast. Dehaze only for real atmospheric haze; on flat-but-clean photos it oversaturates and darkens."
+   ],
+   "controls": [
+    "blacks -0.1..-0.3, whites +0.1..+0.3, contrast +0.1..+0.25 or a gentle S-curve (not both)",
+    "dehaze 0.1..0.35 only if the scene is hazy"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Van Hurkman, Color Correction Handbook, ch. 3",
+     "url": "https://www.oreilly.com/library/view/color-correction-handbook/9780133435566/",
+     "type": "textbook"
+    }
+   ]
+  },
+  {
+   "id": "scene.landscape",
+   "kind": "scene",
+   "title_ko": "풍경: 하늘·잎의 기억색",
+   "when": {
+    "scene": [
+     "Landscape"
+    ]
+   },
+   "triggers": [
+    "풍경",
+    "하늘",
+    "숲",
+    "산",
+    "바다",
+    "landscape",
+    "nature",
+    "자연"
+   ],
+   "principles": [
+    "Skies and foliage are memory colors: viewers expect a clean blue sky (not cyan or purple) and a slightly yellow-leaning, not neon, green.",
+    "Darkening the blue band deepens the sky without a polarizer look gone wrong; calm greens by shifting their hue slightly toward yellow and lowering saturation."
+   ],
+   "controls": [
+    "blue band lum -0.1..-0.35, sat 0..+0.2; aqua band hue +5..+15 to avoid cyan skies",
+    "green band hue -5..-15, sat -0.1..-0.3; yellow band sat -0.05..-0.15",
+    "vibrance +0.1..+0.25 rather than saturation"
+   ],
+   "avoid": [
+    "Neon greens",
+    "Halos from strong clarity on skylines"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Van Hurkman, Color Correction Handbook, ch. 8 'Memory Colors: Skin Tone, Skies, and Foliage'",
+     "url": "https://www.oreilly.com/library/view/color-correction-handbook/9780133435566/",
+     "type": "textbook"
+    }
+   ]
+  },
+  {
+   "id": "scene.golden",
+   "kind": "scene",
+   "title_ko": "골든아워·노을",
+   "when": {
+    "scene": [
+     "Sunset"
+    ]
+   },
+   "triggers": [
+    "노을",
+    "석양",
+    "골든아워",
+    "golden hour",
+    "sunset",
+    "해질녘",
+    "일몰",
+    "일출",
+    "따뜻하게",
+    "warm"
+   ],
+   "principles": [
+    "Golden hour light is low, warm and soft, with long shadows. Keep the warmth (don't neutralize white balance fully), protect the sun's highlight roll-off, and let shadows stay slightly cooler for depth.",
+    "Skin in golden light should glow warm, not turn orange: hold orange saturation."
+   ],
+   "controls": [
+    "temperature +0.05..+0.2 on top of the baseline, highlights -0.2..-0.4",
+    "grade_highlights hue 35-50 sat 0.08-0.2; grade_shadows hue 200-230 sat 0.04-0.1",
+    "orange band sat <= +0.1 when people are present"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Wikipedia: Golden hour (photography)",
+     "url": "https://en.wikipedia.org/wiki/Golden_hour_(photography)",
+     "type": "encyclopedia"
+    },
+    {
+     "title": "Adobe: Color grading tutorial (warm highlights, cool shadows)",
+     "url": "https://www.adobe.com/learn/lightroom-cc/web/adjust-photo-tone-with-color-grading",
+     "type": "official-docs"
+    }
+   ]
+  },
+  {
+   "id": "scene.night",
+   "kind": "scene",
+   "title_ko": "야경·네온 거리",
+   "when": {
+    "scene": [
+     "Night"
+    ]
+   },
+   "triggers": [
+    "야경",
+    "밤",
+    "네온",
+    "night",
+    "neon",
+    "도시",
+    "사이버펑크",
+    "cyberpunk"
+   ],
+   "principles": [
+    "Night should stay night: keep a low median and deep (not crushed) blacks; lift only the subject. Mixed light sources are part of the mood; don't force one neutral white balance.",
+    "Neon colors clip and bleed; lower saturation/luminance of the loudest band rather than global saturation. Noise reduction before clarity."
+   ],
+   "controls": [
+    "exposure 0..+0.3, shadows +0.1..+0.3, blacks 0..-0.1",
+    "noise_reduction 0.2..0.4, clarity <= 0.15",
+    "per-band: lower sat/lum of the clipping neon band (often magenta/purple/blue) by 0.1..0.3",
+    "for a cinematic city look: grade_shadows hue 190-220 sat 0.08-0.15, grade_highlights hue 30-45 sat 0.05-0.12"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "PetaPixel: Queen of the Night: CineStill 800T film feels made for neon (2025)",
+     "url": "https://petapixel.com/2025/10/03/queen-of-the-night-cinestill-800t-film-feels-made-for-neon",
+     "type": "industry-publication"
+    }
+   ]
+  },
+  {
+   "id": "scene.food",
+   "kind": "scene",
+   "title_ko": "음식·카페 사진",
+   "triggers": [
+    "음식",
+    "요리",
+    "디저트",
+    "카페",
+    "커피",
+    "food",
+    "맛있",
+    "브런치"
+   ],
+   "principles": [
+    "Food reads appetizing when whites (plates, cream) are neutral to slightly warm; blue or green casts kill appetite.",
+    "Add midtone contrast/texture for crisp edges, keep highlights on glossy sauces from clipping, and don't push saturation (food goes plastic). Calm distracting greens in garnish only if they dominate."
+   ],
+   "controls": [
+    "temperature 0..+0.1 after neutralizing, texture +0.1..+0.3, clarity +0..+0.15",
+    "vibrance +0.05..+0.2, saturation <= +0.05",
+    "highlights -0.1..-0.3 for glossy surfaces"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Adobe: Food photography basics: camera settings and editing tips",
+     "url": "https://www.adobe.com/au/creativecloud/photography/hub/guides/food-photography-basics-camera-settings-and-editing-tips.html",
+     "type": "official-docs"
+    },
+    {
+     "title": "Photofocus: Food photography white balance",
+     "url": "https://photofocus.com/photography/technique-tutorials/food-photography-white-balance/",
+     "type": "educator"
+    }
+   ]
+  },
+  {
+   "id": "style.portra",
+   "kind": "style",
+   "title_ko": "필름: Kodak Portra 계열 (따뜻하고 부드러운 인물 필름)",
+   "triggers": [
+    "필름",
+    "포트라",
+    "portra",
+    "코닥",
+    "kodak",
+    "film",
+    "아날로그",
+    "analog",
+    "35mm",
+    "네거티브"
+   ],
+   "principles": [
+    "Kodak describes Portra 400 as a portrait negative with natural, accurate skin tones, fine grain and wide exposure latitude. Its look: soft highlight roll-off (shoulder), gentle lifted toe, warm-neutral palette, restrained saturation with skin prioritized, slightly pastel greens/blues.",
+    "Emulate the curve and palette, not damage: modest grain, no heavy fade."
+   ],
+   "controls": [
+    "curve: toe lifted to y 0.03-0.06 at x 0, soft shoulder (highlight point below 0.97), contrast -0.05..-0.15",
+    "temperature +0.03..+0.1; green band hue -5..-12 sat -0.1..-0.25; blue band sat -0.1..-0.2; aqua hue +5..+10",
+    "vibrance 0..+0.1, saturation -0.05..-0.15 (skin keeps its warmth through the orange band, sat 0)",
+    "grain 0.1..0.25, grain_size 0.3..0.5; highlights -0.1..-0.3"
+   ],
+   "avoid": [
+    "Orange skin from too much warmth",
+    "Crushed blacks (negative film never truly crushes)"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Kodak Professional PORTRA 400 technical data E-4050",
+     "url": "https://www.freestylephoto.com/static/pdf/product_pdf/kodak/e4050_Kodak_Portra_400.pdf",
+     "type": "manufacturer-datasheet"
+    }
+   ]
+  },
+  {
+   "id": "style.fuji",
+   "kind": "style",
+   "title_ko": "필름: Fujifilm 클래식 크롬·클래식 네거티브",
+   "triggers": [
+    "후지",
+    "fuji",
+    "클래식 크롬",
+    "classic chrome",
+    "클래식 네거",
+    "classic neg",
+    "후지필름",
+    "fujifilm",
+    "스트릿",
+    "street",
+    "다큐"
+   ],
+   "principles": [
+    "Fujifilm's own descriptions: Classic Chrome = 'soft color and enhanced shadow contrast for a calm look'; Classic Neg. = 'enhanced color with hard tonality to increase image depth'; Nostalgic Neg. = 'amber tinted highlights and rich shadow tone'.",
+    "Classic Chrome: muted saturation (especially reds and blues), firmer shadows, cool-cyan skies. Classic Neg: harder tonality, cyan-green shadows and warm-magenta highlights, slightly desaturated."
+   ],
+   "controls": [
+    "Classic Chrome: saturation -0.15..-0.3, shadows/curve darkening shadows (toe point x 0.25 -> y 0.2), red band sat -0.15, blue band sat -0.2 hue -5, highlights -0.1",
+    "Classic Neg: contrast +0.1..+0.2, grade_shadows hue 170-190 sat 0.08-0.15, grade_highlights hue 20-35 sat 0.06-0.12, saturation -0.1",
+    "Nostalgic Neg: grade_highlights hue 35-45 sat 0.1-0.2, shadows rich (blacks -0.05..-0.15)"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Fujifilm: Film Simulation (official descriptions)",
+     "url": "https://www.fujifilm-x.com/en-us/products/film-simulation/",
+     "type": "manufacturer"
+    },
+    {
+     "title": "Fujifilm: Classic Chrome",
+     "url": "https://www.fujifilm-x.com/en-us/products/film-simulation/classic-chrome/",
+     "type": "manufacturer"
+    }
+   ]
+  },
+  {
+   "id": "style.cinestill",
+   "kind": "style",
+   "title_ko": "필름: CineStill 800T (텅스텐·할레이션 야경)",
+   "triggers": [
+    "시네스틸",
+    "cinestill",
+    "800t",
+    "할레이션",
+    "halation",
+    "텅스텐",
+    "tungsten"
+   ],
+   "principles": [
+    "CineStill 800T is Kodak Vision3 500T motion-picture stock with the remjet anti-halation layer removed and tungsten (3200K) balance. Result: red/orange glow around bright lights (halation), cool teal shadows and cyan-ish ambient under daylight, warm practical lights at night.",
+    "Halation should appear only around strong highlights; skin stays natural."
+   ],
+   "controls": [
+    "halation 0.3..0.6, bloom 0..0.15",
+    "temperature -0.05..-0.15 (tungsten balance) at night; grade_shadows hue 180-200 sat 0.1-0.18",
+    "grain 0.15..0.3, contrast +0.05..+0.15"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "CineStill 800Tungsten product page (manufacturer)",
+     "url": "https://cinestillfilm.com/collections/best-selling-products/products/800tungsten-c41-36exp-35mm-high-speed-color-negative-135",
+     "type": "manufacturer"
+    },
+    {
+     "title": "PetaPixel: A glowing endorsement of CineStill 800T (2026)",
+     "url": "https://petapixel.com/2026/09/11/a-glowing-endorsement-of-cinestills-super-popular-800t-film/",
+     "type": "industry-publication"
+    }
+   ]
+  },
+  {
+   "id": "style.teal_orange",
+   "kind": "style",
+   "title_ko": "틸 & 오렌지 (시네마틱)",
+   "triggers": [
+    "틸",
+    "teal",
+    "오렌지",
+    "orange",
+    "시네마틱",
+    "cinematic",
+    "영화",
+    "movie",
+    "블록버스터",
+    "할리우드"
+   ],
+   "principles": [
+    "Complementary contrast: skin sits in orange, so pushing shadows/backgrounds toward teal (its complement) makes people pop. It works because it separates skin from background, so the skin must stay natural.",
+    "The common failure (widely criticized in film circles) is overdoing it: orange skin and teal everything. Moderate it and keep neutrals mostly neutral."
+   ],
+   "controls": [
+    "grade_shadows hue 185-205 sat 0.1-0.25; grade_highlights hue 30-40 sat 0.06-0.15",
+    "aqua/blue band hue toward teal (aqua -5..-10, blue -10..-20), green band hue +10..+20 to move foliage toward teal, sat -0.1",
+    "orange band sat 0..+0.1 at most; contrast +0.1..+0.2 or S-curve"
+   ],
+   "avoid": [
+    "grade_midtones in orange on faces",
+    "orange band sat > +0.15"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Adobe: Why use orange and teal grading",
+     "url": "https://www.adobe.com/creativecloud/video/hub/features/why-use-orange-teal-grading",
+     "type": "official-docs"
+    },
+    {
+     "title": "PetaPixel: What is the 'Orange & Teal look' and why is it so popular? (2017)",
+     "url": "https://petapixel.com/2017/02/23/orange-teal-look-popular-hollywood/",
+     "type": "industry-publication"
+    }
+   ]
+  },
+  {
+   "id": "style.bleach",
+   "kind": "style",
+   "title_ko": "블리치 바이패스 (거칠고 탈색된 고대비)",
+   "triggers": [
+    "블리치",
+    "bleach",
+    "탈색",
+    "거친",
+    "전쟁영화",
+    "gritty",
+    "하드보일드",
+    "eterna"
+   ],
+   "principles": [
+    "Bleach bypass skips the bleach step in film processing so silver is retained over the color dyes: higher contrast, much lower saturation, harder highlights, grainier, a metallic look. Fujifilm's 'Eterna Bleach Bypass' describes it as 'low saturation and high contrast'."
+   ],
+   "controls": [
+    "saturation -0.35..-0.6, contrast +0.25..+0.45 or a steep S-curve, clarity +0.1..+0.3",
+    "grain 0.15..0.3; whites +0.1",
+    "skin: let it desaturate with the scene but keep its hue; skip the strongest values on deep skin (it greys out)"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Kodak: Motion picture processing techniques (silver retention)",
+     "url": "https://www.kodak.com/en/motion/page/processing-techniques/",
+     "type": "manufacturer"
+    },
+    {
+     "title": "Wikipedia: Bleach bypass",
+     "url": "https://en.wikipedia.org/wiki/Bleach_bypass",
+     "type": "encyclopedia"
+    },
+    {
+     "title": "Van Hurkman, Color Correction Look Book, ch. 2 'Bleach Bypass Looks'",
+     "url": "https://oreilly.com/library/view/color-correction-look/9780133818482/ch02.html",
+     "type": "textbook"
+    }
+   ]
+  },
+  {
+   "id": "style.moody",
+   "kind": "style",
+   "title_ko": "무디·다크 감성",
+   "triggers": [
+    "무디",
+    "moody",
+    "다크",
+    "dark",
+    "어둡게",
+    "차분",
+    "우울",
+    "분위기",
+    "감성 어둡"
+   ],
+   "principles": [
+    "Moody edits lower overall exposure and highlights, mute and darken greens/blues, and add a slight matte (lifted, cooler blacks) while keeping the subject readable. Depth comes from light falloff (vignette, darker edges), not from crushing everything."
+   ],
+   "controls": [
+    "exposure -0.1..-0.4, highlights -0.2..-0.5, shadows 0..+0.15 on the subject",
+    "green band sat -0.3..-0.5 lum -0.1..-0.3, blue band sat -0.2 lum -0.1",
+    "curve toe y 0.03-0.06 (soft matte) or fade 0.05..0.15",
+    "grade_shadows hue 190-220 sat 0.06-0.12, vignette -0.15..-0.3"
+   ],
+   "avoid": [
+    "Muddy skin: keep face exposure up with shadows, and don't apply the dark curve to deep skin unchecked"
+   ],
+   "credibility": "C",
+   "sources": [
+    {
+     "title": "PetaPixel: 6 Lightroom tips to create moody landscape photos",
+     "url": "https://petapixel.com/2018/11/29/6-lightroom-tips-to-create-moody-landscape-photos",
+     "type": "industry-publication"
+    },
+    {
+     "title": "Brendan Williams Creative: How to create a dark moody look in Lightroom",
+     "url": "https://www.bwillcreative.com/how-to-create-a-dark-moody-look-in-lightroom/",
+     "type": "educator"
+    }
+   ]
+  },
+  {
+   "id": "style.airy",
+   "kind": "style",
+   "title_ko": "밝고 화사한 (light & airy, 파스텔)",
+   "triggers": [
+    "화사",
+    "밝게",
+    "밝고",
+    "뽀얀",
+    "airy",
+    "파스텔",
+    "pastel",
+    "산뜻",
+    "청량",
+    "웨딩",
+    "wedding",
+    "깨끗"
+   ],
+   "principles": [
+    "Light & airy: bright exposure with protected highlights, low contrast, lifted shadows, clean neutral-to-slightly-warm whites, and soft pastel colors (lower saturation of greens/oranges/yellows). Skin must stay with color, not wash out."
+   ],
+   "controls": [
+    "exposure +0.2..+0.6 (watch p95/p99), highlights -0.2..-0.4, shadows +0.2..+0.4, contrast -0.1..-0.25",
+    "green band hue -5..-10 sat -0.2..-0.4 lum +0.1; yellow band sat -0.15",
+    "whites +0.05..+0.15, fade 0..0.08"
+   ],
+   "avoid": [
+    "Washing out deep skin: on medium-deep/deep skin keep exposure moderate and lift with shadows"
+   ],
+   "credibility": "C",
+   "sources": [
+    {
+     "title": "Photofocus: How to edit light and airy photos in Lightroom",
+     "url": "https://photofocus.com/photography/how-to-edit-light-and-airy-photos-in-lightroom/",
+     "type": "educator"
+    },
+    {
+     "title": "Fstoppers: How to edit light and airy photos in Lightroom",
+     "url": "https://fstoppers.com/education/how-edit-light-and-airy-photos-lightroom-358823",
+     "type": "educator"
+    }
+   ]
+  },
+  {
+   "id": "style.vintage",
+   "kind": "style",
+   "title_ko": "빈티지·레트로·바랜 색",
+   "triggers": [
+    "빈티지",
+    "vintage",
+    "레트로",
+    "retro",
+    "바랜",
+    "faded",
+    "매트",
+    "matte",
+    "옛날",
+    "70년대",
+    "80년대",
+    "90년대",
+    "추억"
+   ],
+   "principles": [
+    "Aged prints lose density in the blacks (lifted, matte), lose saturation, and shift warm (red/magenta or yellow) because the three dyes fade at different rates. Emulate by lifting the toe, compressing highlights and a gentle warm cast."
+   ],
+   "controls": [
+    "curve toe y 0.06-0.12, shoulder 0.9-0.95, or fade 0.1..0.25",
+    "saturation -0.1..-0.25, temperature +0.05..+0.15",
+    "grade_highlights hue 40-55 sat 0.08-0.15, grade_shadows hue 330-20 or 180-200 sat 0.05-0.1",
+    "grain 0.15..0.3"
+   ],
+   "credibility": "C",
+   "sources": [
+    {
+     "title": "Wikipedia: Color photography (dye stability and fading)",
+     "url": "https://en.wikipedia.org/wiki/Color_photography",
+     "type": "encyclopedia"
+    },
+    {
+     "title": "Van Hurkman, Color Correction Look Book (vintage/aged looks)",
+     "url": "https://oreilly.com/library/view/color-correction-look/9780133818482",
+     "type": "textbook"
+    }
+   ]
+  },
+  {
+   "id": "style.cross",
+   "kind": "style",
+   "title_ko": "크로스 프로세스",
+   "triggers": [
+    "크로스",
+    "cross process",
+    "크로스프로세스",
+    "cross-process",
+    "로모",
+    "lomo"
+   ],
+   "principles": [
+    "Developing slide film in negative chemistry (or vice versa) gives high contrast, strong color shifts (often yellow-green highlights and blue/cyan shadows) and saturated, unnatural colors. It's an intentionally 'wrong' look."
+   ],
+   "controls": [
+    "curve_r/curve_g/curve_b: split channels (e.g. lift blue in shadows, cut blue in highlights), or grade_shadows hue 200-230 sat 0.15-0.25 + grade_highlights hue 55-75 sat 0.15-0.25",
+    "contrast +0.2..+0.35, saturation +0.1..+0.2, vignette -0.2..-0.35"
+   ],
+   "avoid": [
+    "Applying full strength to skin; on portraits keep it to backgrounds or soften"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Wikipedia: Cross processing",
+     "url": "https://en.wikipedia.org/wiki/Cross_processing",
+     "type": "encyclopedia"
+    }
+   ]
+  },
+  {
+   "id": "style.infrared",
+   "kind": "style",
+   "title_ko": "적외선 (화이트 폴리지 / 에어로크롬)",
+   "triggers": [
+    "적외선",
+    "infrared",
+    "에어로크롬",
+    "aerochrome",
+    " ir ",
+    "ir사진",
+    "핑크 숲",
+    "분홍 나무",
+    "흰 나무"
+   ],
+   "principles": [
+    "Real IR photos record near-infrared light. Healthy foliage reflects strongly in near-IR (the 'Wood effect'), so leaves turn white in B&W infrared, and skies/water go dark.",
+    "Kodak Aerochrome (false-color IR) renders foliage red/pink/magenta, skies blue-cyan, and shifts other colors. In an editor without real IR data this can only be approximated; be honest in the analysis that it's an emulation."
+   ],
+   "controls": [
+    "White-foliage (B&W) IR: monochrome true with tint -0.3..-0.6 (the monochrome mix follows the white-balance gains, so extra green gain brightens foliage) and temperature -0.1..-0.2 (keeps skies from lightening); contrast +0.2, blacks -0.15, bloom 0.1..0.3 for the IR glow",
+    "Color white-foliage IR (no monochrome): green and yellow band lum +0.6..+0.9 sat -0.6..-0.9, blue band lum -0.4..-0.7, saturation -0.2",
+    "Aerochrome-style: green band hue -45 and yellow band hue -45 (toward orange/red), green/yellow sat +0.3..+0.6, grade_highlights hue 330-350 sat 0.15-0.3, grade_midtones hue 340-355 sat 0.1-0.2, blue band hue -10 (cleaner blue), contrast +0.15",
+    "Skin in IR looks pale and smooth; keep skin protection on and don't recolor faces red"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Wikipedia: Infrared photography (Wood effect, false-color IR film)",
+     "url": "https://en.wikipedia.org/wiki/Infrared_photography",
+     "type": "encyclopedia"
+    },
+    {
+     "title": "Adobe: Infrared photography",
+     "url": "https://www.adobe.com/creativecloud/photography/discover/infrared-photography.html",
+     "type": "official-docs"
+    },
+    {
+     "title": "MPB: How to get the Kodak Aerochrome look using digital infrared",
+     "url": "https://www.mpb.com/en-uk/content/tips-and-techniques/how-to-get-kodak-aerochrome-look-using-digital-infrared",
+     "type": "industry-publication"
+    }
+   ]
+  },
+  {
+   "id": "style.flash",
+   "kind": "style",
+   "title_ko": "직광 플래시 룩",
+   "triggers": [
+    "플래시",
+    "플래쉬",
+    "flash",
+    "직광",
+    "후레쉬",
+    "카메라 플래시",
+    "파파라치",
+    "y2k"
+   ],
+   "principles": [
+    "Direct on-camera flash: the subject is bright, crisp and slightly cool-neutral; light falls off fast, so the background goes darker; hard edge shadows; specular shine on skin. The editorial 'raw flash' look is bold and unfiltered.",
+    "Emulation with global/local tools: brighten and crisp the subject, darken surroundings (negative vignette, lower shadows), neutral-cool white balance, higher contrast. Shine on skin must stay controlled."
+   ],
+   "controls": [
+    "vignette -0.3..-0.55, shadows -0.1..-0.3, blacks -0.1..-0.2, contrast +0.2..+0.35",
+    "temperature -0.03..-0.1 (flash is ~5500K, cooler than ambient tungsten), exposure +0.1..+0.3 for the subject",
+    "clarity +0.1..+0.2, texture +0.1; highlights -0.1..-0.2 to keep skin shine from clipping",
+    "optional grain 0.1..0.2 for a snapshot feel"
+   ],
+   "avoid": [
+    "Cooling deep skin until grey; keep skin hue"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "SLR Lounge: Mastering the editorial raw flash look",
+     "url": "https://www.slrlounge.com/mastering-editorial-raw-flash/",
+     "type": "educator"
+    },
+    {
+     "title": "Adobe: What is flash photography?",
+     "url": "https://www.adobe.com/creativecloud/photography/discover/flash-photography",
+     "type": "official-docs"
+    }
+   ]
+  },
+  {
+   "id": "style.bw",
+   "kind": "style",
+   "title_ko": "흑백 (컬러 필터 원리)",
+   "triggers": [
+    "흑백",
+    "모노",
+    "monochrome",
+    "black and white",
+    "b&w",
+    "bw",
+    "그레이",
+    "아크로스",
+    "acros"
+   ],
+   "principles": [
+    "Classic B&W uses color filters: yellow darkens blue skies slightly and gives natural skin; orange darkens skies more; red makes skies nearly black and adds drama; green lightens foliage.",
+    "In this editor monochrome is computed from the white-balanced image, so temperature and tint act as the filter: warmer (temperature +) behaves like a yellow/orange filter (darker sky, lighter skin), cooler the opposite, tint - (green) lightens foliage. HSL does not act after conversion.",
+    "Set a full tonal range (true blacks and whites), then shape midtone contrast; add grain for a film feel."
+   ],
+   "controls": [
+    "monochrome true",
+    "yellow-filter: temperature +0.2..+0.4; red-filter drama: temperature +0.5..+0.8 with contrast +0.2; foliage: tint -0.2..-0.4",
+    "blacks -0.1..-0.25, whites +0.1..+0.2, curve S, clarity +0.1..+0.25, grain 0.1..0.3"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Ilford Photo: Using colour filters for black & white photography",
+     "url": "https://ilfordphoto.com/colour-filters",
+     "type": "manufacturer"
+    },
+    {
+     "title": "Wikipedia: Zone System (Ansel Adams)",
+     "url": "https://en.wikipedia.org/wiki/Zone_System",
+     "type": "encyclopedia"
+    }
+   ]
+  },
+  {
+   "id": "style.vivid",
+   "kind": "style",
+   "title_ko": "선명·비비드 (Velvia 계열 풍경)",
+   "triggers": [
+    "선명",
+    "비비드",
+    "vivid",
+    "velvia",
+    "벨비아",
+    "쨍",
+    "강렬",
+    "채도 높"
+   ],
+   "principles": [
+    "Fujifilm Velvia: 'vibrant reproduction, ideal for landscape and nature' — saturated greens and blues, deep shadows, high contrast. Best for landscapes; on people it turns skin red/orange, so hold skin back."
+   ],
+   "controls": [
+    "vibrance +0.25..+0.45, saturation 0..+0.1, contrast +0.15..+0.3",
+    "blue band lum -0.15..-0.3 sat +0.15; green band sat +0.1..+0.2 hue -5",
+    "on portraits: orange/red band sat -0.1..-0.2 to compensate"
+   ],
+   "credibility": "A",
+   "sources": [
+    {
+     "title": "Fujifilm: Film Simulation (Velvia)",
+     "url": "https://www.fujifilm-x.com/en-us/products/film-simulation/",
+     "type": "manufacturer"
+    }
+   ]
+  },
+  {
+   "id": "style.cool",
+   "kind": "style",
+   "title_ko": "차갑고 깨끗한 (겨울·블루아워)",
+   "triggers": [
+    "차갑",
+    "쿨톤",
+    "cool",
+    "겨울",
+    "winter",
+    "블루아워",
+    "blue hour",
+    "새벽",
+    "청량한",
+    "눈"
+   ],
+   "principles": [
+    "Blue hour (just after sunset/before sunrise) has deep blue ambient light with warm artificial lights; the contrast of warm points in a cool scene is the look. Snow should be bright and slightly cool, never grey (exposure up, whites up).",
+    "Cool grades turn skin grey-green: keep skin hue neutral-warm."
+   ],
+   "controls": [
+    "temperature -0.05..-0.2, grade_shadows hue 210-230 sat 0.08-0.15",
+    "snow: exposure +0.3..+0.7 if p50 is grey, whites +0.1..+0.2, blue band sat -0.1",
+    "warm lights: orange band sat +0.1 (backgrounds only)"
+   ],
+   "credibility": "B",
+   "sources": [
+    {
+     "title": "Wikipedia: Blue hour",
+     "url": "https://en.wikipedia.org/wiki/Blue_hour",
+     "type": "encyclopedia"
+    }
+   ]
+  }
+ ]
+}

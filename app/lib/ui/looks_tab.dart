@@ -510,6 +510,7 @@ class _AiPanelState extends State<AiPanel> {
                   onTap: () {
                     c.aiThumbs = [];
                     c.aiAnalysis = null;
+                    c.aiKnowledge = const [];
                     c.touch();
                   },
                   child: const Icon(Icons.close, size: 14, color: textDim),
@@ -518,6 +519,14 @@ class _AiPanelState extends State<AiPanel> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: Text(c.aiAnalysis!, style: const TextStyle(fontSize: 12.5, color: Colors.white70, height: 1.5)),
+              ),
+            if (c.aiKnowledge.length > 1)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text(
+                  '참고한 보정 지식: ${c.aiKnowledge.skip(1).join(' · ')}',
+                  style: const TextStyle(fontSize: 11.5, color: textDim, height: 1.45),
+                ),
               ),
             _grid([
               for (final t in c.aiThumbs)
