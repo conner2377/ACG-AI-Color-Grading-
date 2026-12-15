@@ -134,6 +134,9 @@ Map<String, bool> engineModels() {
 /// Open a local AI model in the background (0 subject, 1 sky, 2 erase) so it's ready.
 Future<void> engineWarmup(int kind) => Isolate.run(() => _Lib().warmup(kind));
 
+/// Photo file types the engine opens: ordinary images plus camera RAW.
+const photoExtensions = ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'dng', 'cr2', 'cr3', 'crw', 'nef', 'nrw', 'arw', 'srf', 'sr2', 'raf', 'orf', 'rw2', 'pef', 'srw', '3fr', 'iiq', 'erf', 'mef', 'mos', 'kdc', 'dcr', 'rwl'];
+
 /// Built-in templates (synchronous, small).
 List<Map<String, dynamic>> enginePresets() {
   final lib = _Lib();

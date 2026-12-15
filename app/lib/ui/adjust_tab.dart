@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../ai/ai_service.dart' show profiles;
 import '../engine/recipe.dart';
 import 'editor_controller.dart';
 import 'widgets.dart';
@@ -37,6 +38,8 @@ class LightPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _list([
         HistogramView(c.histogram),
+        const PanelLabel('프로필'),
+        _ProfilePicker(c),
         const PanelLabel('노출'),
         recipeSlider(c, '노출', 'exposure', min: -3, max: 3, display: evDisplay),
         recipeSlider(c, '대비', 'contrast'),
@@ -50,6 +53,31 @@ class LightPanel extends StatelessWidget {
         recipeSlider(c, '디헤이즈', 'dehaze'),
         _hint,
       ]);
+}
+
+/// Camera-profile-like base look under all the sliders.
+class _ProfilePicker extends StatelessWidget {
+  const _ProfilePicker(this.c);
+  final EditorController c;
+  @override
+  Widget build(BuildContext context) {
+    final cur = (c.recipe['profile'] as String?) ?? '';
+    Widget chip(String key, String label) => ChoiceChip(
+          label: Text(label, maxLines: 1),
+          selected: cur == key,
+          onSelected: (_) {
+            c.edit((r) => key.isEmpty ? r.remove('profile') : r['profile'] = key);
+            c.commitHistory();
+          },
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        chip('', '없음'),
+        for (final e in profiles.entries) chip(e.key, e.value),
+      ]),
+    );
+  }
 }
 
 class ColorPanel extends StatefulWidget {

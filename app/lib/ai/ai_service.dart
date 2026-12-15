@@ -125,6 +125,12 @@ Limits:
   monochrome (so with monochrome it is the B&W filter). Use only when a knowledge card calls
   for it (infrared, B&W filters).
 
+Profile (optional "profile" on a variation): the base rendering under the sliders, like a
+camera profile. One of "standard", "vivid", "portrait", "landscape", "flat", "mono". The
+request says the current one. Pick it first (portrait for people, landscape for nature,
+flat for a soft film or cinematic base, mono for B&W), then set the sliders on top of it;
+the profile already adds some contrast and color, so don't double it. Omit to keep it.
+
 Local adjustments (optional "masks" on a variation), like Lightroom masking. Use them
 when one part of the photo needs something different from the rest: a dark subject
 against a bright background, a blown or dull sky, a distracting bright background,
@@ -453,6 +459,16 @@ final _maskAdjustRanges = <String, (double, double)>{
   'noise_reduction': (0, 0.6),
 };
 
+/// Camera-profile-like base renderings (engine Recipe.profile) and their Korean names.
+const profiles = {
+  'standard': '표준',
+  'vivid': '선명하게',
+  'portrait': '인물',
+  'landscape': '풍경',
+  'flat': '플랫',
+  'mono': '흑백',
+};
+
 /// Turn the model's {"target", "name", "adjust"} masks into engine masks. Unknown
 /// targets and keys are dropped and values clamped, so a model can't break the edit.
 List<Map<String, dynamic>> aiMasks(List list) {
@@ -502,7 +518,10 @@ class AiVariation implements AiVariationLike {
     this.absolute = const {},
     this.referenceMatch = 0,
     this.masks,
+    this.profile,
   });
+  /// Camera-profile-like base ("standard", "vivid", …), or null to keep the current one.
+  final String? profile;
   final String name;
   /// AI masks (already engine-shaped), or null to keep the current ones.
   final List<Map<String, dynamic>>? masks;
@@ -514,7 +533,7 @@ class AiVariation implements AiVariationLike {
 
   @override
   AiVariation withAbsolute(Map<String, dynamic> absolute) => AiVariation(
-      name: name, reason: reason, adjust: adjust, absolute: absolute, referenceMatch: referenceMatch, masks: masks);
+      name: name, reason: reason, adjust: adjust, absolute: absolute, referenceMatch: referenceMatch, masks: masks, profile: profile);
 
   /// base + deltas (clamped to the recipe ranges) + absolute HSL / grading / curve values.
   Map<String, dynamic> toRecipe(Map<String, dynamic> base) {
@@ -531,6 +550,7 @@ class AiVariation implements AiVariationLike {
       r['masks'] = [...keep, ...m.map(cloneRecipe)];
       if ((r['masks'] as List).isEmpty) r.remove('masks');
     }
+    if (profile != null) r['profile'] = profile;
     r['name'] = name;
     r['category'] = 'AI';
     r['description'] = reason;
@@ -569,6 +589,7 @@ class AiPlan {
         absolute: absolute,
         referenceMatch: n(v['reference_match'], 0).clamp(0.0, 1.0),
         masks: v['masks'] is List ? aiMasks(v['masks'] as List) : null,
+        profile: profiles.containsKey(v['profile']) ? v['profile'] as String : null,
       ));
       if (vars.length == max) break;
     }

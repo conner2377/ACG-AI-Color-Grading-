@@ -15,7 +15,7 @@ import 'package:path/path.dart' as p;
 import '../engine/engine.dart';
 import 'widgets.dart';
 
-const _exts = {'.jpg', '.jpeg', '.png', '.tif', '.tiff'};
+final _exts = {for (final e in photoExtensions) '.$e'};
 
 class _Shot {
   _Shot(this.path, this.verdict, this.note, this.width, this.height, this.preview, this.score);

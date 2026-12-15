@@ -18,7 +18,7 @@ import 'mask_tab.dart';
 import 'organizer_page.dart';
 import 'widgets.dart';
 
-const _photoTypes = XTypeGroup(label: '사진', extensions: ['jpg', 'jpeg', 'png', 'tif', 'tiff']);
+final _photoTypes = XTypeGroup(label: '사진', extensions: photoExtensions);
 
 class EditorPage extends StatefulWidget {
   const EditorPage({super.key, this.initialPhoto, this.initialTab = 0});

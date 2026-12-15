@@ -203,6 +203,8 @@ class EditorController extends ChangeNotifier {
       selectedMask = null;
       maskOverlay = null;
       recipe = emptyRecipe();
+      // RAW files are flat without a profile; start them like a camera would.
+      if (photoExtensions.skip(5).any((e) => p.toLowerCase().endsWith('.$e'))) recipe['profile'] = 'standard';
       _history
         ..clear()
         ..add(jsonEncode(recipe));
@@ -360,8 +362,8 @@ class EditorController extends ChangeNotifier {
     return cloneRecipe(from);
   }
 
-  /// Kept when a look or AI edit is applied: framing, masks and erase layers.
-  static const _geometryKeys = ['angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase'];
+  /// Kept when a look or AI edit is applied: framing, masks, erase layers and the profile.
+  static const _geometryKeys = ['angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'profile'];
 
   static Map<String, dynamic> withGeometryOf(Map<String, dynamic> r, Map<String, dynamic> geo) {
     final out = cloneRecipe(r);

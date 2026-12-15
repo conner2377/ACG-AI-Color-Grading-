@@ -48,6 +48,18 @@ void main() {
     expect([for (final m in r['masks'] as List) m['name']], ['mine', 'AI 마스크']);
   });
 
+  test('AI profile is validated and kept on the recipe', () {
+    final plan = AiPlan.fromJson({
+      'analysis': '',
+      'variations': [
+        {'name': 'a', 'profile': 'portrait'},
+        {'name': 'b', 'profile': 'hacker'},
+      ],
+    });
+    expect(plan.variations[0].toRecipe({})['profile'], 'portrait');
+    expect(plan.variations[1].toRecipe({'profile': 'flat'})['profile'], 'flat');
+  });
+
   test('coach plan drops unknown controls', () {
     final p = CoachPlan.fromJson({
       'summary': 's',

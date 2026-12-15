@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
-use image::{imageops::FilterType, DynamicImage, GrayImage, ImageDecoder, ImageReader};
+use image::{imageops::FilterType, GrayImage};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -147,10 +147,7 @@ fn sharpness(gray: &GrayImage) -> (f32, f32, f32) {
 /// Measure one photo. `cache_dir` receives JPEG previews for TIFFs.
 pub fn measure(path: &str, cache_dir: Option<&str>) -> Result<Metrics> {
     let p = Path::new(path);
-    let mut decoder = ImageReader::open(p).with_context(|| format!("open {path}"))?.with_guessed_format()?.into_decoder()?;
-    let orientation = decoder.orientation()?;
-    let mut img = DynamicImage::from_decoder(decoder)?;
-    img.apply_orientation(orientation);
+    let img = crate::io::load_display(p).with_context(|| format!("open {path}"))?;
     let (width, height) = (img.width(), img.height());
     let small = img.resize(1024, 1024, FilterType::Triangle);
     let rgb = small.to_rgb8();
@@ -184,7 +181,7 @@ pub fn measure(path: &str, cache_dir: Option<&str>) -> Result<Metrics> {
     });
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mut preview = String::new();
-    if let (Some(dir), true) = (cache_dir, ext == "tif" || ext == "tiff") {
+    if let (Some(dir), true) = (cache_dir, ext == "tif" || ext == "tiff" || crate::io::is_raw(p)) {
         let name = format!("{:016x}.jpg", fxhash(path));
         let out = Path::new(dir).join(name);
         if !out.exists() {

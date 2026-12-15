@@ -17,7 +17,7 @@ import 'editor_controller.dart';
 import 'widgets.dart';
 
 const templateCategories = ['기본', '필름', '감성', '깊이감', '시네마', '인물', '풍경', '야경', '흑백', '특수'];
-const _imageTypes = XTypeGroup(label: '이미지', extensions: ['jpg', 'jpeg', 'png', 'tif', 'tiff']);
+final _imageTypes = XTypeGroup(label: '이미지', extensions: photoExtensions);
 const _sceneNames = {'Portrait': '인물', 'Landscape': '풍경', 'Night': '야경', 'Sunset': '노을', 'General': '일반'};
 
 Widget _grid(List<Widget> cards, {int columns = 3}) => GridView.count(

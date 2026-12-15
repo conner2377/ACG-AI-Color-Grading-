@@ -134,6 +134,10 @@ pub struct Recipe {
     /// AI erase layers (filled before anything else; removable, never baked in).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub erase: Vec<crate::erase::EraseLayer>,
+    /// Base rendering under the sliders, like a camera profile: "standard", "vivid",
+    /// "portrait", "landscape", "flat", "mono". Empty = none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub profile: String,
 }
 
 impl Default for Recipe {
@@ -191,6 +195,7 @@ impl Default for Recipe {
             lut_strength: 1.0,
             masks: Vec::new(),
             erase: Vec::new(),
+            profile: String::new(),
         }
     }
 }
@@ -203,6 +208,32 @@ impl Recipe {
     /// The geometry part only is non-identity.
     pub fn has_geometry(&self) -> bool {
         self.angle != 0.0 || self.rotate90 % 4 != 0 || self.flip_h || self.flip_v || self.crop.is_some()
+    }
+
+    /// The recipe with its profile folded in: the profile's base adds to the sliders,
+    /// so every slider at 0 shows the profile's look.
+    pub fn with_profile(&self) -> Option<Recipe> {
+        // (contrast, highlights, shadows, vibrance, saturation, dehaze, mono)
+        let (c, hi, sh, vib, sat, dh, mono) = match self.profile.as_str() {
+            "standard" => (0.15, -0.1, 0.05, 0.1, 0.0, 0.0, false),
+            "vivid" => (0.25, -0.1, 0.05, 0.25, 0.15, 0.03, false),
+            "portrait" => (0.08, -0.12, 0.08, 0.05, -0.05, 0.0, false),
+            "landscape" => (0.2, -0.15, 0.08, 0.3, 0.05, 0.08, false),
+            "flat" => (-0.25, -0.25, 0.2, 0.0, -0.1, 0.0, false),
+            "mono" => (0.15, -0.1, 0.05, 0.0, 0.0, 0.0, true),
+            _ => return None,
+        };
+        let mut r = self.clone();
+        r.profile.clear();
+        let add = |v: &mut f32, d: f32| *v = (*v + d).clamp(-1.0, 1.0);
+        add(&mut r.contrast, c);
+        add(&mut r.highlights, hi);
+        add(&mut r.shadows, sh);
+        add(&mut r.vibrance, vib);
+        add(&mut r.saturation, sat);
+        add(&mut r.dehaze, dh);
+        r.monochrome |= mono;
+        Some(r)
     }
 
     pub fn to_json(&self) -> String {

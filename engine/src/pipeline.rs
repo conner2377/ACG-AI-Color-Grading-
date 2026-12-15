@@ -568,6 +568,8 @@ pub fn source_uv(r: &Recipe, in_w: usize, in_h: usize, out_w: usize, out_h: usiz
 /// The global edit. `rolloff` = soft highlight shoulder on the way to display (off for
 /// mask passes, which re-grade an already finished image).
 pub fn grade(r: &Recipe, input: &Image, rolloff: bool) -> Image {
+    let profiled = r.with_profile();
+    let r = profiled.as_ref().unwrap_or(r);
     let geo;
     let input = if r.has_geometry() {
         geo = geometry(r, input);
@@ -893,6 +895,15 @@ mod tests {
         let r = Recipe { exposure: 1.0, ..Default::default() };
         let out = apply(&r, &img);
         assert!(out.data[0][0] > linear_to_srgb(0.18) + 0.1);
+    }
+
+    #[test]
+    fn profile_is_a_base_under_the_sliders() {
+        let mut r = Recipe { profile: "vivid".into(), contrast: 0.9, ..Default::default() };
+        let p = r.with_profile().unwrap();
+        assert!(p.profile.is_empty() && p.contrast == 1.0 && p.vibrance > 0.0);
+        r.profile = "nonsense".into();
+        assert!(r.with_profile().is_none());
     }
 
     #[test]
