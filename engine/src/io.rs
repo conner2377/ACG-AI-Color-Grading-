@@ -118,6 +118,83 @@ pub fn linear_to_display(img: &Image) -> Image {
     }
 }
 
+/// Finishing options for an export (Lightroom's Export dialog).
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(default)]
+pub struct ExportOptions {
+    /// JPEG quality 1..100.
+    pub quality: u8,
+    /// Resize so the long side is this many pixels (0 = original size, never enlarges).
+    pub long_side: u32,
+    /// Output sharpening for the final size (0..1).
+    pub sharpen: f32,
+    /// PNG with transparency stamped on the photo (e.g. a rendered signature), or empty.
+    pub watermark: String,
+    /// "br", "bl", "tr", "tl" or "c".
+    pub watermark_pos: String,
+    /// Watermark width as a fraction of the photo's width.
+    pub watermark_size: f32,
+    pub watermark_opacity: f32,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self { quality: 100, long_side: 0, sharpen: 0.0, watermark: String::new(), watermark_pos: "br".into(), watermark_size: 0.2, watermark_opacity: 0.8 }
+    }
+}
+
+/// Apply resize, output sharpening and watermark to a display-encoded image.
+pub fn finish(img: Image, o: &ExportOptions) -> Result<Image> {
+    let mut img = img;
+    let long = img.width.max(img.height) as u32;
+    if o.long_side > 0 && o.long_side < long {
+        let k = o.long_side as f32 / long as f32;
+        let (w, h) = (((img.width as f32 * k).round() as u32).max(1), ((img.height as f32 * k).round() as u32).max(1));
+        let buf = image::Rgb32FImage::from_raw(img.width as u32, img.height as u32, img.data.iter().flatten().copied().collect()).context("resize")?;
+        let small = image::imageops::resize(&buf, w, h, image::imageops::FilterType::Lanczos3);
+        img = Image { width: w as usize, height: h as usize, data: small.as_raw().chunks(3).map(|p| [p[0], p[1], p[2]].map(|v| v.clamp(0.0, 1.0))).collect() };
+    }
+    if o.sharpen > 0.0 {
+        // Small-radius unsharp mask on brightness only, sized for the final pixels.
+        let (w, h) = (img.width, img.height);
+        let y: Vec<f32> = img.data.iter().map(|&c| crate::color::luma(c)).collect();
+        let b = crate::pipeline::blur(&y, w, h, 1);
+        let amt = o.sharpen.clamp(0.0, 1.0) * 1.2;
+        img.data.par_iter_mut().enumerate().for_each(|(i, c)| {
+            let d = ((y[i] - b[i]) * amt).clamp(-0.08, 0.08);
+            *c = c.map(|v| (v + d).clamp(0.0, 1.0));
+        });
+    }
+    if !o.watermark.is_empty() {
+        let wm = image::open(&o.watermark).with_context(|| format!("watermark {}", o.watermark))?.to_rgba32f();
+        let ww = ((img.width as f32 * o.watermark_size.clamp(0.02, 1.0)) as u32).max(1);
+        let wh = ((wm.height() as f32 * ww as f32 / wm.width().max(1) as f32) as u32).max(1);
+        let wm = image::imageops::resize(&wm, ww, wh, image::imageops::FilterType::Triangle);
+        let m = (img.width.min(img.height) as f32 * 0.03) as i64;
+        let (iw, ih, ww, wh) = (img.width as i64, img.height as i64, ww as i64, wh as i64);
+        let (x0, y0) = match o.watermark_pos.as_str() {
+            "bl" => (m, ih - wh - m),
+            "tr" => (iw - ww - m, m),
+            "tl" => (m, m),
+            "c" => ((iw - ww) / 2, (ih - wh) / 2),
+            _ => (iw - ww - m, ih - wh - m),
+        };
+        let op = o.watermark_opacity.clamp(0.0, 1.0);
+        for (x, y, p) in wm.enumerate_pixels() {
+            let (tx, ty) = (x0 + x as i64, y0 + y as i64);
+            if tx < 0 || ty < 0 || tx >= iw || ty >= ih {
+                continue;
+            }
+            let a = p[3] * op;
+            let c = &mut img.data[ty as usize * img.width + tx as usize];
+            for k in 0..3 {
+                c[k] = c[k] * (1.0 - a) + p[k] * a;
+            }
+        }
+    }
+    Ok(img)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     /// 8-bit JPEG at the given quality (1..=100). Dithered to prevent banding.
@@ -191,4 +268,25 @@ pub fn save(img: &Image, path: impl AsRef<Path>, format: Format) -> Result<()> {
 fn bytemuck_cast(v: &[u16]) -> &[u8] {
     // SAFETY: u16 has no padding and u8 has alignment 1.
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2) }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn finish_resizes_and_stamps() {
+        let img = Image { width: 400, height: 200, data: vec![[0.5; 3]; 400 * 200] };
+        let dir = std::env::temp_dir().join(format!("acg_wm_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wm = dir.join("wm.png");
+        image::RgbaImage::from_pixel(10, 5, image::Rgba([255, 0, 0, 255])).save(&wm).unwrap();
+        let o = ExportOptions { long_side: 100, watermark: wm.to_string_lossy().into(), watermark_opacity: 1.0, sharpen: 0.5, ..Default::default() };
+        let out = finish(img, &o).unwrap();
+        assert_eq!((out.width, out.height), (100, 50));
+        let br = out.data[(50 - 3) * 100 + 100 - 5]; // inside the bottom-right stamp
+        assert!(br[0] > 0.9 && br[1] < 0.1, "{br:?}");
+        assert!((out.data[0][0] - 0.5).abs() < 0.02);
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

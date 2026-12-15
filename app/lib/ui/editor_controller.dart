@@ -116,7 +116,7 @@ class EditorController extends ChangeNotifier {
   /// gets its own histogram baseline and then the active built-in look at the current
   /// strength; otherwise the exact current values are reused. Returns files written.
   Future<int> batchExport(List<String> paths, String outDir, String ext, int quality,
-      {required bool perPhotoBase, void Function(int done)? onProgress}) async {
+      {required bool perPhotoBase, void Function(int done)? onProgress, Map<String, dynamic>? options, String suffix = '_ACG'}) async {
     final style = perPhotoBase ? activePreset : null;
     final same = withGeometryOf(recipe, emptyRecipe());
     var done = 0;
@@ -131,7 +131,7 @@ class EditorController extends ChangeNotifier {
           r = blendRecipe(base, layerRecipe(base, style), templateAmount);
         }
         final name = p.split(RegExp(r'[\\/]')).last.replaceAll(RegExp(r'\.[^.]+$'), '');
-        await s.export(r, '$outDir${Platform.pathSeparator}${name}_ACG.$ext', jpegQuality: quality);
+        await s.export(r, '$outDir${Platform.pathSeparator}$name$suffix.$ext', jpegQuality: quality, options: options);
         done++;
         onProgress?.call(done);
       } finally {
@@ -744,6 +744,32 @@ class EditorController extends ChangeNotifier {
     if (!_rendering) _renderLoop();
   }
 
+  /// Show blown highlights (red) and crushed shadows (blue) on the preview.
+  bool clipWarning = false;
+
+  void toggleClipWarning() {
+    clipWarning = !clipWarning;
+    _scheduleRender();
+    notifyListeners();
+  }
+
+  static Frame _markClipping(Frame f) {
+    final px = Uint8List.fromList(f.rgba);
+    for (var i = 0; i < px.length; i += 4) {
+      final r = px[i], g = px[i + 1], b = px[i + 2];
+      if (r >= 254 || g >= 254 || b >= 254) {
+        px[i] = 255;
+        px[i + 1] = 0;
+        px[i + 2] = 40;
+      } else if (r <= 1 && g <= 1 && b <= 1) {
+        px[i] = 0;
+        px[i + 1] = 90;
+        px[i + 2] = 255;
+      }
+    }
+    return Frame(f.width, f.height, px);
+  }
+
   Future<void> _renderLoop() async {
     _rendering = true;
     try {
@@ -762,7 +788,7 @@ class EditorController extends ChangeNotifier {
         }
         final frame = await session!.renderPreview(r);
         histogram = _histogram(frame);
-        preview = await frameToImage(frame);
+        preview = await frameToImage(clipWarning ? _markClipping(frame) : frame);
         final mi = selectedMask;
         maskOverlay = mi != null && showMaskOverlay && mi < masks.length && !cropping
             ? await frameToImage(await session!.renderMask(r, mi))

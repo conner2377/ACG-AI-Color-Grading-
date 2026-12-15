@@ -314,6 +314,30 @@ pub unsafe extern "C" fn acg_export(s: *mut Session, recipe_json: *const c_char,
     }
 }
 
+/// Export with finishing options (JSON `io::ExportOptions`: size, sharpening, watermark).
+/// # Safety
+/// As `acg_export`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_export_with(s: *mut Session, recipe_json: *const c_char, path: *const c_char, options_json: *const c_char) -> i32 {
+    let s = &mut *s;
+    let Some(path) = in_str(path) else { set_error("invalid path"); return -1 };
+    let r = match parse_recipe(recipe_json) { Ok(r) => r, Err(e) => { set_error(e); return -1 } };
+    let o: io::ExportOptions = match in_str(options_json).map(serde_json::from_str).unwrap_or(Ok(Default::default())) {
+        Ok(o) => o,
+        Err(e) => { set_error(format!("options: {e}")); return -1 }
+    };
+    let p = Path::new(path);
+    let fmt = match io::Format::from_path(p) {
+        io::Format::Jpeg(_) => io::Format::Jpeg(o.quality.clamp(1, 100)),
+        f => f,
+    };
+    let out = match render(s, &r, Which::Full) { Ok(o) => o, Err(e) => { set_error(e); return -1 } };
+    match io::finish(out, &o).and_then(|img| io::save(&img, p, fmt)) {
+        Ok(()) => 0,
+        Err(e) => { set_error(format!("{e:#}")); -1 }
+    }
+}
+
 /// JSON: {"stats": {...}, "candidates": [recipe, ...]}
 /// # Safety
 /// `s` live.

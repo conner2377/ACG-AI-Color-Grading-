@@ -65,6 +65,8 @@ class _Lib {
   late final renderPreview = _l.lookupFunction<_RenderN, _RenderD>('acg_render_preview');
   late final renderThumb = _l.lookupFunction<_ThumbN, _ThumbD>('acg_render_thumb');
   late final export = _l.lookupFunction<_ExportN, _ExportD>('acg_export');
+  late final exportWith = _l.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>),
+      int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)>('acg_export_with');
   late final autoCandidates = _l.lookupFunction<_StrSN, _StrSN>('acg_auto_candidates');
   late final analyze = _l.lookupFunction<_StrSN, _StrSN>('acg_analyze');
   late final presets = _l.lookupFunction<_StrN, _StrN>('acg_presets');
@@ -230,10 +232,15 @@ class EngineSession {
   }
 
   /// Full-resolution export. `.jpg` uses [jpegQuality]; `.png`/`.tif` are 16-bit lossless.
-  Future<void> export(Map<String, dynamic> recipe, String path, {int jpegQuality = 100}) {
+  /// [options] (size, sharpening, watermark; see io::ExportOptions) override [jpegQuality].
+  Future<void> export(Map<String, dynamic> recipe, String path, {int jpegQuality = 100, Map<String, dynamic>? options}) {
     final json = jsonEncode(recipe);
+    final opts = options == null ? null : jsonEncode(options);
     return _run((lib, a) => using((arena) {
-          final rc = lib.export(Pointer.fromAddress(a), json.toNativeUtf8(allocator: arena),
+          final rc = opts != null
+              ? lib.exportWith(Pointer.fromAddress(a), json.toNativeUtf8(allocator: arena), path.toNativeUtf8(allocator: arena),
+                  opts.toNativeUtf8(allocator: arena))
+              : lib.export(Pointer.fromAddress(a), json.toNativeUtf8(allocator: arena),
               path.toNativeUtf8(allocator: arena), jpegQuality);
           if (rc != 0) throw EngineException(lib.error());
         }));

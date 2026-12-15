@@ -13,6 +13,7 @@ import '../engine/engine.dart';
 import 'adjust_tab.dart';
 import 'crop.dart';
 import 'editor_controller.dart';
+import 'export_options.dart';
 import 'looks_tab.dart';
 import 'mask_tab.dart';
 import 'organizer_page.dart';
@@ -173,9 +174,13 @@ class _EditorPageState extends State<EditorPage> {
 
   Future<void> _export() async {
     if (!c.hasPhoto) return;
-    final choice = await showDialog<(String, int)>(context: context, builder: (_) => const _ExportDialog());
+    final settings = await ExportSettings.load();
+    if (!mounted) return;
+    final choice = await showDialog<(String, int)>(context: context, builder: (_) => _ExportDialog(settings: settings));
     if (choice == null) return;
     final (ext, quality) = choice;
+    await settings.save();
+    final options = settings.plain ? null : await settings.toEngine(quality);
     final base = p.basenameWithoutExtension(c.path!);
     final loc = await getSaveLocation(
       suggestedName: '${base}_ACG.$ext',
@@ -185,7 +190,7 @@ class _EditorPageState extends State<EditorPage> {
     var out = loc.path;
     if (p.extension(out).isEmpty) out = '$out.$ext';
     final ok = await c.withBusy('원본 해상도로 저장하는 중…', () async {
-      await c.session!.export(c.recipe, out, jpegQuality: quality);
+      await c.session!.export(c.recipe, out, jpegQuality: quality, options: options);
       return true;
     });
     if (ok == true && mounted) {
@@ -199,17 +204,21 @@ class _EditorPageState extends State<EditorPage> {
     final files = await openFiles(acceptedTypeGroups: [_photoTypes]);
     if (files.isEmpty || !mounted) return;
     final preset = c.activePreset;
+    final settings = await ExportSettings.load();
+    if (!mounted) return;
     final choice = await showDialog<(String, int, bool)>(
       context: context,
-      builder: (_) => _ExportDialog.batch(count: files.length, lookName: preset?['name'] as String?),
+      builder: (_) => _ExportDialog.batch(count: files.length, lookName: preset?['name'] as String?, settings: settings),
     );
     if (choice == null) return;
+    await settings.save();
     final dir = await getDirectoryPath(confirmButtonText: '여기에 저장');
     if (dir == null) return;
     final (ext, quality, perPhoto) = choice;
+    final options = settings.plain ? null : await settings.toEngine(quality);
     final n = await c.withBusy('여러 장 저장하는 중… 0/${files.length}', () {
       return c.batchExport([for (final f in files) f.path], dir, ext, quality,
-          perPhotoBase: perPhoto, onProgress: (d) {
+          perPhotoBase: perPhoto, options: options, suffix: settings.suffix, onProgress: (d) {
         c.busy = '여러 장 저장하는 중… $d/${files.length}';
         c.touch();
       });
@@ -443,6 +452,7 @@ class _EditorPageState extends State<EditorPage> {
           if (wide) _iconBtn('다시 하기 (Ctrl+Y)', Icons.redo, c.canRedo ? c.redo : null),
           if (wide) _iconBtn('처음으로', Icons.restart_alt, c.reset),
           _iconBtn('전후 비교 (\\)', Icons.compare, _toggleCompare, active: c.compareSplit),
+          _iconBtn('날아간 곳·뭉개진 곳 표시', Icons.warning_amber_rounded, c.toggleClipWarning, active: c.clipWarning),
           if (wide) ...[
             _iconBtn('작업 저장 (Ctrl+S)', Icons.bookmark_add_outlined, _saveWork),
             _iconBtn('저장한 작업 ${c.savedWorks.isEmpty ? '' : '(${c.savedWorks.length})'}', Icons.history, _savedWorks),
@@ -856,8 +866,9 @@ class _Tag extends StatelessWidget {
 }
 
 class _ExportDialog extends StatefulWidget {
-  const _ExportDialog() : count = null, lookName = null;
-  const _ExportDialog.batch({required int this.count, this.lookName});
+  const _ExportDialog({required this.settings}) : count = null, lookName = null;
+  const _ExportDialog.batch({required int this.count, this.lookName, required this.settings});
+  final ExportSettings settings;
   final int? count;
   final String? lookName;
   @override
@@ -876,7 +887,7 @@ class _ExportDialogState extends State<_ExportDialog> {
       title: Text(batch ? '${widget.count}장 한꺼번에 저장' : '저장'),
       content: SizedBox(
         width: 400,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           RadioGroup<String>(
             groupValue: fmt,
             onChanged: (v) => setState(() => fmt = v!),
@@ -897,6 +908,8 @@ class _ExportDialogState extends State<_ExportDialog> {
               onChanged: (v) => setState(() => quality = v),
               onChangeEnd: (_) {},
             ),
+          const Divider(height: 18),
+          ExportOptionsForm(s: widget.settings, batch: batch),
           if (batch && widget.lookName != null)
             SwitchListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -907,10 +920,10 @@ class _ExportDialogState extends State<_ExportDialog> {
             ),
           Padding(
             padding: const EdgeInsets.only(top: 8, left: 8),
-            child: Text(batch ? '파일 이름 뒤에 _ACG가 붙고, 자르기·회전은 적용하지 않아요.' : '항상 원본 해상도로 저장돼요.',
+            child: Text(batch ? '자르기·회전은 적용하지 않아요.' : '크기를 "원본 그대로"로 두면 원본 해상도로 저장돼요.',
                 style: const TextStyle(color: textDim, fontSize: 12)),
           ),
-        ]),
+        ])),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
