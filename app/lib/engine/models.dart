@@ -2,25 +2,35 @@
 // run by the engine offline. Nothing about the photo leaves the computer.
 
 import 'dart:io';
+import 'dart:isolate';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:http/http.dart' as http;
 
 import 'engine.dart';
 
 class AiModel {
-  const AiModel(this.key, this.file, this.url, this.label, this.mb);
+  const AiModel(this.key, this.file, this.url, this.label, this.mb, this.bytes, this.sha256);
   final String key;
   final String file;
   final String url;
   final String label;
   final int mb;
+
+  /// Exact size and SHA-256 of the file we tested with; anything else is rejected.
+  final int bytes;
+  final String sha256;
 }
 
 const aiModels = [
   AiModel('subject', 'isnet-general-use.onnx',
-      'https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx', '피사체 인식', 170),
-  AiModel('sky', 'skyseg.onnx', 'https://huggingface.co/JianyuanWang/skyseg/resolve/main/skyseg.onnx', '하늘 인식', 176),
-  AiModel('erase', 'lama_fp32.onnx', 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx', 'AI 지우기', 208),
+      'https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx', '피사체 인식', 170,
+      178648008, '60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a'),
+  AiModel('sky', 'skyseg.onnx', 'https://huggingface.co/JianyuanWang/skyseg/resolve/main/skyseg.onnx', '하늘 인식', 168,
+      175997079, 'ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39'),
+  AiModel('erase', 'lama_fp32.onnx', 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx', 'AI 지우기', 198,
+      208044816, '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6'),
 ];
 
 class ModelStore {
@@ -63,6 +73,14 @@ class ModelStore {
           }
         } finally {
           await sink.close();
+        }
+        // Only a byte-exact copy of the model we tested is used.
+        final path = part.path;
+        final ok = await part.length() == m.bytes &&
+            await Isolate.run(() async => (await sha256.bind(File(path).openRead()).first).toString()) == m.sha256;
+        if (!ok) {
+          await part.delete();
+          throw Exception('${m.label} 모델 파일이 예상과 달라서 쓰지 않았어요');
         }
         await part.rename('$dir${Platform.pathSeparator}${m.file}');
       }
