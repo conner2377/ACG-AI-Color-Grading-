@@ -40,6 +40,12 @@ pub struct Stats {
     /// 10-bin luminance histogram (fractions), dark to bright.
     pub histogram: [f32; 10],
     pub skin_fraction: f32,
+    /// Mean OKLab lightness / chroma / hue (deg) of skin pixels (0 when no skin).
+    pub skin_l: f32,
+    pub skin_chroma: f32,
+    pub skin_hue: f32,
+    /// How light the skin appears in this photo: none, light, medium, medium-deep, deep.
+    pub skin_depth: &'static str,
     pub green_fraction: f32,
     pub blue_fraction: f32,
     pub warm_fraction: f32,
@@ -57,6 +63,7 @@ pub fn analyze(img: &Image) -> Stats {
     let (mut cast_a, mut cast_b) = (0.0f32, 0.0f32);
     let mut histogram = [0.0f32; 10];
     let (mut skin, mut green, mut blue, mut warm) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let (mut skl, mut ska, mut skb) = (0.0f32, 0.0f32, 0.0f32);
     let mut bright: Vec<(f32, Rgb)> = Vec::new();
     for &p in &small.data {
         let lin = p.map(|v| v.clamp(0.0, 1.0));
@@ -84,9 +91,15 @@ pub fn analyze(img: &Image) -> Stats {
             for k in 0..3 { neutral[k] += lin[k] * wgt; }
             neutral_n += wgt;
         }
+        // Skin is counted with a low brightness floor so deep skin tones are not missed.
+        if l > 0.06 && hsl[1] < 0.8 && skin_weight(lab) > 0.5 {
+            skin += 1.0;
+            skl += lab[0];
+            ska += lab[1];
+            skb += lab[2];
+        }
         if hsl[1] > 0.15 && l > 0.1 {
             let hue = hsl[0];
-            if skin_weight(lab) > 0.5 && hsl[1] < 0.75 && l > 0.25 { skin += 1.0; }
             if (70.0..=165.0).contains(&hue) { green += 1.0; }
             if (185.0..=250.0).contains(&hue) { blue += 1.0; }
             if (hue < 50.0 || hue > 340.0) && hsl[1] > 0.35 { warm += 1.0; }
@@ -135,11 +148,18 @@ pub fn analyze(img: &Image) -> Stats {
         cast_b: cast_b / n,
         histogram,
         skin_fraction: skin / n,
+        skin_l: if skin > 0.0 { skl / skin } else { 0.0 },
+        skin_chroma: if skin > 0.0 { (ska * ska + skb * skb).sqrt() / skin } else { 0.0 },
+        skin_hue: if skin > 0.0 { skb.atan2(ska).to_degrees().rem_euclid(360.0) } else { 0.0 },
+        skin_depth: "none",
         green_fraction: green / n,
         blue_fraction: blue / n,
         warm_fraction: warm / n,
         scene: Scene::General,
     };
+    if s.skin_fraction > 0.01 {
+        s.skin_depth = skin_depth_band(s.skin_l);
+    }
     s.scene = if s.p50 < 0.18 && s.p95 < 0.7 {
         Scene::Night
     } else if s.skin_fraction > 0.08 && s.skin_fraction < 0.45 {
