@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ai/ai_service.dart';
+import '../ai/knowledge.dart';
 import '../engine/engine.dart';
 import '../engine/recipe.dart';
 import 'work_store.dart';
@@ -58,6 +59,9 @@ class EditorController extends ChangeNotifier {
 
   /// Latest AI result: explanation and the variations to pick from.
   String? aiAnalysis;
+
+  /// Knowledge-base entries the AI was given for the edit on screen ("참고한 보정 지식").
+  List<String> aiKnowledge = const [];
   List<PhotoThumb> aiThumbs = [];
 
   /// Template category filter in the templates panel (null = all).
@@ -600,7 +604,7 @@ class EditorController extends ChangeNotifier {
     final base = withGeometryOf(autoBase ?? emptyRecipe(), recipe);
     final refB64 = referencePath == null ? null : await EngineSession.thumbnailOf(referencePath);
     final img = await s.aiThumbnail(base, size: 640);
-    final plan = await AiService(settings).plan(
+    final plan = await AiService(settings, knowledge: await KnowledgeBase.load()).plan(
       current: base,
       imageB64: img,
       stats: stats ?? await s.analyze(),
@@ -622,6 +626,7 @@ class EditorController extends ChangeNotifier {
     }
     aiRequest = request;
     aiRound = 1;
+    aiKnowledge = plan.knowledge;
     await _showAi(plan.analysis, recipes, base);
   }
 
@@ -638,12 +643,13 @@ class EditorController extends ChangeNotifier {
     final current = cloneRecipe(recipe);
     final before = await s.aiThumbnail(base, size: 640);
     final after = await s.aiThumbnail(current, size: 640);
-    final plan = await AiService(settings).refine(
+    final plan = await AiService(settings, knowledge: await KnowledgeBase.load()).refine(
       beforeB64: before,
       afterB64: after,
       currentRecipe: current,
       request: aiRequest,
       followUp: followUp,
+      stats: stats ?? await s.analyze(),
     );
     final v = plan.variations.first;
     var r = v.toRecipe(current);
@@ -655,6 +661,7 @@ class EditorController extends ChangeNotifier {
     final thumbs = await _thumbs([r]);
     aiThumbs = [...thumbs, ...aiThumbs];
     if (plan.analysis.isNotEmpty) aiAnalysis = plan.analysis;
+    if (plan.knowledge.isNotEmpty) aiKnowledge = plan.knowledge;
     pickAiVariation(r);
   }
 
