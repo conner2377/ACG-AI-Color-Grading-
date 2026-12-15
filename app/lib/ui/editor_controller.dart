@@ -10,7 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../ai/ai_service.dart';
 import '../ai/knowledge.dart';
 import '../engine/engine.dart';
+import '../engine/models.dart';
 import '../engine/recipe.dart';
+import 'coach.dart';
 import 'work_store.dart';
 
 Future<ui.Image> frameToImage(Frame f) {
@@ -198,6 +200,8 @@ class EditorController extends ChangeNotifier {
       unawaited(_remember(p));
       fitNotes = [];
       fitStrength = null;
+      selectedMask = null;
+      maskOverlay = null;
       recipe = emptyRecipe();
       _history
         ..clear()
@@ -356,7 +360,8 @@ class EditorController extends ChangeNotifier {
     return cloneRecipe(from);
   }
 
-  static const _geometryKeys = ['angle', 'rotate90', 'flip_h', 'flip_v', 'crop'];
+  /// Kept when a look or AI edit is applied: framing, masks and erase layers.
+  static const _geometryKeys = ['angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase'];
 
   static Map<String, dynamic> withGeometryOf(Map<String, dynamic> r, Map<String, dynamic> geo) {
     final out = cloneRecipe(r);
@@ -453,6 +458,198 @@ class EditorController extends ChangeNotifier {
 
   bool get templateBlendActive => _blendTo != null;
 
+  // ---------- masks (부분 보정) and AI erase ----------
+
+  /// Installed local AI models: {subject, sky, erase}.
+  Map<String, bool> models = const {};
+  double? modelProgress;
+  String modelLabel = '';
+
+  void refreshModels() {
+    try {
+      models = ModelStore.status();
+    } catch (_) {
+      models = const {};
+    }
+    notifyListeners();
+  }
+
+  Future<void> downloadModels(List<String> keys) async {
+    modelProgress = 0;
+    notifyListeners();
+    try {
+      await ModelStore.download(keys, (p, label) {
+        modelProgress = p;
+        modelLabel = label;
+        notifyListeners();
+      });
+      notice = 'AI 모델을 받았어요';
+    } catch (e) {
+      error = '모델을 받지 못했어요: $e';
+    } finally {
+      modelProgress = null;
+      refreshModels();
+    }
+  }
+
+  List<Map<String, dynamic>> get masks => ((recipe['masks'] as List?) ?? const []).cast<Map<String, dynamic>>();
+  List<Map<String, dynamic>> get eraseLayers => ((recipe['erase'] as List?) ?? const []).cast<Map<String, dynamic>>();
+
+  int? selectedMask;
+  int selectedComp = 0;
+  bool showMaskOverlay = true;
+  ui.Image? maskOverlay;
+
+  /// Brush settings (size relative to the photo's long side).
+  double brushSize = 0.04;
+  double brushFeather = 0.5;
+  double brushFlow = 1.0;
+  bool brushErase = false;
+
+  bool _busyUntilRender = false;
+
+  List<String> get _maskTargets => [
+        if (models['subject'] == true) ...['subject', 'background'],
+        if (models['sky'] == true) 'sky',
+      ];
+
+  /// Show [label] until the next render finishes (AI selection / erase are slow once).
+  void busyUntilRender(String label) {
+    busy = label;
+    _busyUntilRender = true;
+  }
+
+  Map<String, dynamic>? get currentMask {
+    final i = selectedMask;
+    return i != null && i < masks.length ? masks[i] : null;
+  }
+
+  Map<String, dynamic>? get currentComp {
+    final comps = (currentMask?['components'] as List?)?.cast<Map<String, dynamic>>();
+    if (comps == null || comps.isEmpty) return null;
+    return comps[selectedComp.clamp(0, comps.length - 1)];
+  }
+
+  static const maskTypeNames = {
+    'subject': '피사체',
+    'sky': '하늘',
+    'background': '배경',
+    'linear': '선형 그라디언트',
+    'radial': '원형 그라디언트',
+    'brush': '브러시',
+  };
+
+  static Map<String, dynamic> newComponent(String type, {String op = 'add'}) => switch (type) {
+        'linear' => {'type': 'linear', 'x0': 0.5, 'y0': 0.0, 'x1': 0.5, 'y1': 0.5, 'op': op},
+        'radial' => {'type': 'radial', 'cx': 0.5, 'cy': 0.5, 'rx': 0.3, 'ry': 0.3, 'angle': 0.0, 'feather': 0.5, 'op': op},
+        'brush' => {'type': 'brush', 'strokes': <dynamic>[], 'op': op},
+        _ => {'type': type, 'op': op},
+      };
+
+  bool _needsAi(String type) => const ['subject', 'sky', 'background'].contains(type);
+
+  void addMask(String type) {
+    final list = [...masks.map(cloneRecipe), {'name': maskTypeNames[type] ?? '마스크', 'components': [newComponent(type)], 'adjust': <String, dynamic>{}}];
+    selectedMask = list.length - 1;
+    selectedComp = 0;
+    if (_needsAi(type)) busyUntilRender('AI가 ${maskTypeNames[type]}을(를) 찾는 중…');
+    editGeometry((r) => r['masks'] = list, commit: true);
+  }
+
+  void addComponent(String type, String op) {
+    final i = selectedMask;
+    if (i == null) return;
+    editMask((m) => (m['components'] as List).add(newComponent(type, op: op)), commit: true);
+    selectedComp = ((masks[i]['components'] as List).length - 1);
+    if (_needsAi(type)) busyUntilRender('AI가 ${maskTypeNames[type]}을(를) 찾는 중…');
+    notifyListeners();
+  }
+
+  void removeComponent(int ci) {
+    editMask((m) {
+      final comps = m['components'] as List;
+      if (ci < comps.length) comps.removeAt(ci);
+    }, commit: true);
+    selectedComp = 0;
+  }
+
+  /// Edit the selected mask in place (keeps a look's strength slider working).
+  void editMask(void Function(Map<String, dynamic> m) f, {bool commit = false}) {
+    final i = selectedMask;
+    if (i == null || i >= masks.length) return;
+    final list = [...masks.map(cloneRecipe)];
+    f(list[i]);
+    editGeometry((r) => r['masks'] = list, commit: commit);
+  }
+
+  void selectMask(int? i) {
+    selectedMask = i;
+    selectedComp = 0;
+    _scheduleRender();
+    notifyListeners();
+  }
+
+  void deleteMask(int i) {
+    final list = [...masks.map(cloneRecipe)]..removeAt(i);
+    selectedMask = list.isEmpty ? null : (i - 1).clamp(0, list.length - 1);
+    editGeometry((r) {
+      if (list.isEmpty) {
+        r.remove('masks');
+      } else {
+        r['masks'] = list;
+      }
+    }, commit: true);
+  }
+
+  void setMaskOverlay(bool v) {
+    showMaskOverlay = v;
+    _scheduleRender();
+    notifyListeners();
+  }
+
+  /// Add a finished brush stroke (normalized original-photo points) to the selected
+  /// mask's brush component, creating one when needed.
+  void addMaskStroke(List<List<double>> points) {
+    if (points.isEmpty || selectedMask == null) return;
+    final stroke = {'points': points, 'radius': brushSize, 'feather': brushFeather, 'flow': brushFlow, 'erase': brushErase};
+    var comp = currentComp;
+    if (comp?['type'] != 'brush') {
+      addComponent('brush', 'add');
+      comp = currentComp;
+    }
+    final ci = selectedComp;
+    editMask((m) => ((m['components'] as List)[ci]['strokes'] as List).add(stroke), commit: true);
+  }
+
+  /// AI erase: one layer per brushed area. The engine fills it on the next render.
+  void addErase(List<List<double>> points) {
+    if (points.isEmpty) return;
+    final layer = {
+      'id': DateTime.now().microsecondsSinceEpoch.toString(),
+      'strokes': [
+        {'points': points, 'radius': brushSize, 'feather': 0.35, 'flow': 1.0}
+      ],
+    };
+    busyUntilRender('AI가 지우고 채우는 중…');
+    editGeometry((r) => r['erase'] = [...eraseLayers.map(cloneRecipe), layer], commit: true);
+  }
+
+  void editErase(int i, void Function(Map<String, dynamic> l)? f) {
+    final list = [...eraseLayers.map(cloneRecipe)];
+    if (f == null) {
+      list.removeAt(i);
+    } else {
+      f(list[i]);
+    }
+    editGeometry((r) {
+      if (list.isEmpty) {
+        r.remove('erase');
+      } else {
+        r['erase'] = list;
+      }
+    }, commit: true);
+  }
+
   void _scheduleRender() {
     if (session == null) return;
     _dirty = true;
@@ -465,7 +662,10 @@ class EditorController extends ChangeNotifier {
       while (_dirty && session != null) {
         _dirty = false;
         final r = cropping ? (cloneRecipe(recipe)..remove('crop')) : recipe;
-        final geo = withGeometryOf(emptyRecipe(), r);
+        // The "before" image is framed like the edit but without masks or erase.
+        final geo = withGeometryOf(emptyRecipe(), r)
+          ..remove('masks')
+          ..remove('erase');
         final geoKey = jsonEncode(geo);
         if (geoKey != _originalGeoKey) {
           // Keep the "before" image framed like the edit so compare lines up.
@@ -475,9 +675,21 @@ class EditorController extends ChangeNotifier {
         final frame = await session!.renderPreview(r);
         histogram = _histogram(frame);
         preview = await frameToImage(frame);
+        final mi = selectedMask;
+        maskOverlay = mi != null && showMaskOverlay && mi < masks.length && !cropping
+            ? await frameToImage(await session!.renderMask(r, mi))
+            : null;
+        if (_busyUntilRender) {
+          _busyUntilRender = false;
+          busy = null;
+        }
         notifyListeners();
       }
     } catch (e) {
+      if (_busyUntilRender) {
+        _busyUntilRender = false;
+        busy = null;
+      }
       error = '렌더링 오류: $e';
       notifyListeners();
     } finally {
@@ -611,6 +823,7 @@ class EditorController extends ChangeNotifier {
       request: request,
       guideText: guideText,
       referenceImageB64: refB64,
+      maskTargets: _maskTargets,
     );
     final recipes = <Map<String, dynamic>>[];
     for (final v in plan.variations) {
@@ -650,6 +863,7 @@ class EditorController extends ChangeNotifier {
       request: aiRequest,
       followUp: followUp,
       stats: stats ?? await s.analyze(),
+      maskTargets: _maskTargets,
     );
     final v = plan.variations.first;
     var r = v.toRecipe(current);
@@ -721,6 +935,60 @@ class EditorController extends ChangeNotifier {
     recipe = cloneRecipe(_blendTo!);
     _scheduleRender();
     commitHistory();
+    notifyListeners();
+  }
+
+  // ---------- AI 코치 ----------
+
+  CoachPlan? coachPlan;
+  String coachRequest = '';
+
+  /// A tab the editor should switch to (by its rail label), set by the coach.
+  String? requestTab;
+
+  Future<void> runCoach(AiSettings settings, String request) async {
+    final s = session;
+    if (s == null) return;
+    final img = await s.aiThumbnail(recipe, size: 640);
+    final prompt = 'Photo statistics: ${jsonEncode(stats ?? await s.analyze())}\n'
+        'Current slider values: ${jsonEncode(AiService.forPrompt(recipe))}\n'
+        'Mask targets available on this PC: ${[..._maskTargets, 'top', 'bottom', 'center'].join(', ')}\n'
+        'User: ${request.trim().isEmpty ? '이 사진을 더 좋게 만들려면 뭘 만져야 해요?' : request}';
+    final j = await AiService(settings).askJson(coachPrompt, prompt, [img]);
+    coachPlan = CoachPlan.fromJson(j);
+    coachRequest = request;
+    notifyListeners();
+  }
+
+  /// Take the user to the control of [step] and light it up (optionally setting the
+  /// suggested starting value). The user moves it from there.
+  void goToCoachStep(CoachStep step, {bool apply = false}) {
+    if (step.mask != null) {
+      // Reuse a mask on the same target, or make one.
+      var i = masks.indexWhere((m) => m['coach_target'] == step.mask);
+      if (i < 0) {
+        final comp = switch (step.mask) {
+          'top' => newComponent('linear'),
+          'bottom' => {'type': 'linear', 'x0': 0.5, 'y0': 1.0, 'x1': 0.5, 'y1': 0.45, 'op': 'add'},
+          'center' => {...newComponent('radial'), 'rx': 0.35, 'ry': 0.4, 'feather': 0.7},
+          final t => newComponent(t!),
+        };
+        final list = [...masks.map(cloneRecipe), {'name': step.maskName ?? maskTypeNames[step.mask] ?? '마스크', 'components': [comp], 'adjust': <String, dynamic>{}, 'coach_target': step.mask}];
+        if (_needsAi(step.mask!)) busyUntilRender('AI가 ${maskTypeNames[step.mask]}을(를) 찾는 중…');
+        editGeometry((r) => r['masks'] = list, commit: true);
+        i = list.length - 1;
+      }
+      selectedMask = i;
+      selectedComp = 0;
+      if (apply) editMask((m) => (m['adjust'] ??= <String, dynamic>{})[step.key] = step.suggest, commit: true);
+    } else if (apply) {
+      edit((r) => r[step.key] = step.suggest, commit: true);
+    }
+    requestTab = step.tab;
+    coachScrollTo = step.label;
+    coachHighlight.value = null;
+    coachHighlight.value = step.label;
+    _scheduleRender();
     notifyListeners();
   }
 

@@ -9,10 +9,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../engine/engine.dart';
 import 'adjust_tab.dart';
 import 'crop.dart';
 import 'editor_controller.dart';
 import 'looks_tab.dart';
+import 'mask_tab.dart';
 import 'organizer_page.dart';
 import 'widgets.dart';
 
@@ -36,6 +38,8 @@ const _tools = <_Tool>[
   ('룩', Icons.filter_vintage_outlined, '룩', 'LUT처럼 확실한 색감, 사진에 맞춰 세기를 자동 조절'),
   ('AI', Icons.auto_awesome_outlined, 'AI 보정', 'AI가 사진을 분석해 직접 보정해요 · 말로 부탁해도 돼요'),
   ('자르기', Icons.crop_rotate, '자르기 · 회전', '비율, 수평, 90° 회전, 반전'),
+  ('마스크', Icons.layers_outlined, '부분 보정', '피사체·하늘·배경을 따로, 그라디언트·브러시로 원하는 곳만'),
+  ('지우기', Icons.healing_outlined, 'AI 지우기', '지우고 싶은 곳을 칠하면 AI가 자연스럽게 채워요'),
   ('빛', Icons.wb_sunny_outlined, '빛', '노출 · 대비 · 톤'),
   ('색', Icons.palette_outlined, '색', '화이트 밸런스 · 채도 · 색상 혼합'),
   ('커브', Icons.show_chart, '톤 커브', 'RGB · 채널별 커브'),
@@ -43,6 +47,8 @@ const _tools = <_Tool>[
   ('효과', Icons.grain, '효과', '디테일 · 노이즈 · 필름 · 렌즈'),
 ];
 const _cropTab = 3;
+const _maskTab = 4;
+const _eraseTab = 5;
 
 class _EditorPageState extends State<EditorPage> {
   final c = EditorController();
@@ -55,6 +61,7 @@ class _EditorPageState extends State<EditorPage> {
     c.addListener(_onChange);
     c.loadFavorites();
     c.loadRecent();
+    c.refreshModels();
     tab = widget.initialTab.clamp(0, _tools.length - 1);
     final first = widget.initialPhoto;
     if (first != null) {
@@ -67,6 +74,12 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   void _onChange() {
+    final want = c.requestTab;
+    if (want != null) {
+      c.requestTab = null;
+      final i = _tools.indexWhere((t) => t.$1 == want);
+      if (i >= 0 && i != tab) WidgetsBinding.instance.addPostFrameCallback((_) => _setTab(i));
+    }
     if (c.notice != null) {
       final msg = c.notice!;
       c.notice = null;
@@ -93,6 +106,10 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   void _setTab(int i) {
+    if (tab == _maskTab && i != _maskTab && c.selectedMask != null) c.selectMask(null);
+    // Open the AI models while the user looks at the tool (the erase model takes ~10 s).
+    if (i == _eraseTab && c.models['erase'] == true) engineWarmup(2);
+    if (i == _maskTab && c.models['subject'] == true) engineWarmup(0);
     setState(() => tab = i);
     if (c.cropping != (i == _cropTab)) c.setCropping(i == _cropTab);
   }
@@ -216,6 +233,12 @@ class _EditorPageState extends State<EditorPage> {
         Positioned.fill(child: CropOverlay(c: c, image: img)),
       ]);
     }
+    if ((tab == _maskTab || tab == _eraseTab) && !c.showOriginal) {
+      return Stack(children: [
+        Positioned.fill(child: picture),
+        Positioned.fill(child: MaskCanvas(c: c, image: img, erase: tab == _eraseTab)),
+      ]);
+    }
     final before = c.original;
     if (c.compareSplit && before != null && c.preview != null) {
       return LayoutBuilder(builder: (context, box) {
@@ -298,10 +321,12 @@ class _EditorPageState extends State<EditorPage> {
         1 => LooksPanel(c),
         2 => AiPanel(c),
         3 => CropPanel(c),
-        4 => LightPanel(c),
-        5 => ColorPanel(c),
-        6 => CurvePanel(c),
-        7 => GradingPanel(c),
+        4 => MaskPanel(c),
+        5 => ErasePanel(c),
+        6 => LightPanel(c),
+        7 => ColorPanel(c),
+        8 => CurvePanel(c),
+        9 => GradingPanel(c),
         _ => EffectsPanel(c),
       };
 
@@ -324,7 +349,7 @@ class _EditorPageState extends State<EditorPage> {
         color: bgColor,
         child: Material(type: MaterialType.transparency, child: ListView(padding: const EdgeInsets.symmetric(vertical: 10), children: [
           for (var i = 0; i < _tools.length; i++) ...[
-            if (i == 3 || i == 4) const Divider(height: 14, indent: 22, endIndent: 22, color: borderColor),
+            if (i == 3 || i == 6) const Divider(height: 14, indent: 22, endIndent: 22, color: borderColor),
             _RailItem(tool: _tools[i], selected: tab == i, onTap: () => _setTab(i)),
           ],
         ])),

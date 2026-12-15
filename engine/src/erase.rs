@@ -176,15 +176,15 @@ pub fn compute(full: &Image, strokes: &[Stroke], inpaint: &dyn Fn(&[Rgb], &[f32]
         let b = blur(&lum, cw, ch, 1);
         lum.iter().zip(b.iter()).map(|(a, b)| a - b).collect()
     };
+    // Robust noise level (median absolute deviation): edges and texture don't count as grain.
     let std_of = |v: &[f32], sel: &dyn Fn(usize) -> bool| {
-        let (mut s, mut n) = (0.0f64, 0usize);
-        for (i, &x) in v.iter().enumerate() {
-            if sel(i) {
-                s += (x * x) as f64;
-                n += 1;
-            }
+        let mut a: Vec<f32> = v.iter().enumerate().filter(|(i, _)| sel(*i)).map(|(_, x)| x.abs()).collect();
+        if a.is_empty() {
+            return 0.0;
         }
-        if n == 0 { 0.0 } else { (s / n as f64).sqrt() as f32 }
+        let k = a.len() / 2;
+        a.select_nth_unstable_by(k, f32::total_cmp);
+        a[k] * 1.4826
     };
     let ring = std_of(&hp(&orig), &|i| hard[i] == 0.0);
     let inner = std_of(&hp(&fill), &|i| hard[i] > 0.0);

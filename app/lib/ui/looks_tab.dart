@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import '../ai/ai_service.dart';
 import '../engine/engine.dart';
 import 'ai_settings.dart';
+import 'coach.dart';
 import 'editor_controller.dart';
 import 'widgets.dart';
 
@@ -335,6 +336,7 @@ class _AiPanelState extends State<AiPanel> {
   void dispose() {
     _request.dispose();
     _followUp.dispose();
+    _coach.dispose();
     super.dispose();
   }
 
@@ -375,6 +377,95 @@ class _AiPanelState extends State<AiPanel> {
   }
 
   final _followUp = TextEditingController();
+  final _coach = TextEditingController();
+  static const coachQuick = ['하늘이 너무 하얘요', '얼굴이 어두워요', '전체가 칙칙해요', '너무 노래요', '배경이 너무 눈에 띄어요', '더 감성적으로'];
+
+  Future<void> _askCoach([String? q]) async {
+    if (!await _ensureKey()) return;
+    final text = q ?? _coach.text;
+    if (q != null) _coach.text = q;
+    await c.withBusy('${_settings!.provider.label} · 어디를 만지면 되는지 보는 중…', () => c.runCoach(_settings!, text));
+  }
+
+  Widget _coachCard(bool busy) {
+    final plan = c.coachPlan;
+    String fmt(CoachStep st) => st.key == 'exposure' ? '${st.suggest >= 0 ? '+' : ''}${st.suggest.toStringAsFixed(2)}' : '${(st.suggest * 100).round()}';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(radius)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Row(children: [
+          Icon(Icons.school_outlined, size: 16, color: accent),
+          SizedBox(width: 8),
+          Text('AI와 같이 직접 보정', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+        ]),
+        const SizedBox(height: 6),
+        const Text('원하는 걸 말하면 어떤 슬라이더를 얼마나, 왜 움직이면 되는지 알려줘요. 직접 끌어보며 배워요.',
+            style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.5)),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _coach,
+          style: const TextStyle(fontSize: 13),
+          onSubmitted: busy ? null : (_) => _askCoach(),
+          decoration: InputDecoration(
+            hintText: '예) 하늘이 너무 하얘요, 얼굴을 화사하게',
+            isDense: true,
+            suffixIcon: IconButton(icon: const Icon(Icons.arrow_upward, size: 18), onPressed: busy ? null : () => _askCoach()),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final q in coachQuick)
+            ActionChip(visualDensity: VisualDensity.compact, label: Text(q, style: const TextStyle(fontSize: 11.5)), onPressed: busy ? null : () => _askCoach(q)),
+        ]),
+        if (plan != null) ...[
+          const SizedBox(height: 12),
+          if (plan.summary.isNotEmpty) Text(plan.summary, style: const TextStyle(fontSize: 12.5, height: 1.5)),
+          for (var i = 0; i < plan.steps.length; i++) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+              decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(12)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Container(
+                    width: 20,
+                    height: 20,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(color: accent, shape: BoxShape.circle),
+                    child: Text('${i + 1}', style: const TextStyle(color: onAccent, fontSize: 11, fontWeight: FontWeight.w800)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                        '${plan.steps[i].tab} › ${plan.steps[i].mask != null ? '${plan.steps[i].maskName ?? EditorController.maskTypeNames[plan.steps[i].mask] ?? ''} › ' : ''}${plan.steps[i].label}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  ),
+                  Text('추천 ${fmt(plan.steps[i])}', style: readout.copyWith(fontSize: 12, color: accent)),
+                ]),
+                if (plan.steps[i].why.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 28),
+                    child: Text(plan.steps[i].why, style: const TextStyle(color: textDim, fontSize: 12, height: 1.45)),
+                  ),
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  TextButton(onPressed: () => c.goToCoachStep(plan.steps[i]), child: oneLine('직접 해볼게요')),
+                  TextButton(onPressed: () => c.goToCoachStep(plan.steps[i], apply: true), child: oneLine('추천 값 넣고 가기')),
+                ]),
+              ]),
+            ),
+          ],
+          if (plan.tip.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('팁: ${plan.tip}', style: const TextStyle(color: textDim, fontSize: 12, height: 1.45)),
+          ],
+        ],
+      ]),
+    );
+  }
   static const followQuick = ['조금 더 약하게', '조금 더 강하게', '더 따뜻하게', '더 차갑게', '피부는 자연스럽게', '하늘을 더 깊게', '더 필름 같게'];
 
   Future<void> _refine({String followUp = ''}) async {
@@ -449,6 +540,7 @@ class _AiPanelState extends State<AiPanel> {
               ),
             ]),
           ),
+          _coachCard(busy),
           const PanelLabel('말로 부탁하기'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -502,7 +594,7 @@ class _AiPanelState extends State<AiPanel> {
               const SizedBox(width: 8),
               FilledButton.tonal(
                 onPressed: busy ? null : () => _runAi(),
-                child: const Text('요청대로 보정'),
+                child: oneLine('요청대로 보정'),
               ),
             ]),
           ),
@@ -583,7 +675,7 @@ class _AiPanelState extends State<AiPanel> {
                     child: OutlinedButton.icon(
                       onPressed: busy ? null : () => _refine(),
                       icon: const Icon(Icons.refresh, size: 16),
-                      label: const Text('AI가 다시 보고 다듬기'),
+                      label: oneLine('AI로 다시 다듬기'),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -591,7 +683,7 @@ class _AiPanelState extends State<AiPanel> {
                     child: OutlinedButton.icon(
                       onPressed: busy ? null : () => saveLookDialog(context, c),
                       icon: const Icon(Icons.bookmark_add_outlined, size: 16),
-                      label: const Text('내 룩으로 저장'),
+                      label: oneLine('내 룩으로 저장'),
                     ),
                   ),
                 ]),
@@ -599,7 +691,7 @@ class _AiPanelState extends State<AiPanel> {
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Text('AI가 정한 값은 빛·색·커브·그레이딩 탭의 슬라이더에 그대로 들어가 있어서 직접 이어서 손볼 수도 있어요.',
+              child: Text('AI가 정한 값은 빛·색·커브·그레이딩·마스크 탭의 슬라이더에 그대로 들어가 있어서 직접 이어서 손볼 수도 있어요.',
                   style: TextStyle(color: textDim, fontSize: 11.5, height: 1.5)),
             ),
           ],

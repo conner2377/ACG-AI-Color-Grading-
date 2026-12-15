@@ -125,6 +125,22 @@ Limits:
   monochrome (so with monochrome it is the B&W filter). Use only when a knowledge card calls
   for it (infrared, B&W filters).
 
+Local adjustments (optional "masks" on a variation), like Lightroom masking. Use them
+when one part of the photo needs something different from the rest: a dark subject
+against a bright background, a blown or dull sky, a distracting bright background,
+light falloff toward the edges. Each mask is applied ON TOP of the global edit:
+  "masks": [
+    {"target": "subject", "name": "인물 밝게", "adjust": {"exposure": 0.3, "shadows": 0.2}},
+    {"target": "background", "name": "배경 차분하게", "adjust": {"exposure": -0.25, "saturation": -0.15, "temperature": -0.1}}
+  ]
+- targets: the ones listed as available in the request, plus always "top" (gradient from
+  the top edge to the middle, e.g. a sky), "bottom" (bottom edge to the middle) and
+  "center" (soft oval in the middle, for a centered subject).
+- adjust keys: exposure (±1), contrast, highlights, shadows, whites, blacks, temperature,
+  tint, vibrance, saturation, texture, clarity, dehaze (±0.6), sharpen, noise_reduction (0..0.6).
+- At most 3 masks, moderate values; leave "masks" out when the global edit is enough.
+  Never use masks to change skin color.
+
 How a professional finishes a photo (follow this):
 - Correct problems first, then style. A clean, believable photo beats a filter. Most great
   edits are made of a few moderate moves, not many strong ones.
@@ -218,11 +234,13 @@ class AiService {
     String request = '',
     String? guideText,
     String? referenceImageB64,
+    List<String> maskTargets = const [],
   }) async {
     _checkKey();
-    final currentForPrompt = cloneRecipe(current)..remove('lut');
+    final currentForPrompt = _forPrompt(current);
     final buf = StringBuffer()
       ..writeln('Photo statistics (original): ${jsonEncode(stats)}')
+      ..writeln('Mask targets available on this PC: ${[...maskTargets, 'top', 'bottom', 'center'].join(', ')}')
       ..writeln('Baseline already applied (your adjust values add to these): ${jsonEncode(currentForPrompt)}');
     if (guideText != null && guideText.isNotEmpty) {
       buf
@@ -254,9 +272,10 @@ class AiService {
     String request = '',
     String followUp = '',
     Map<String, dynamic>? stats,
+    List<String> maskTargets = const [],
   }) async {
     _checkKey();
-    final r = cloneRecipe(currentRecipe)..remove('lut');
+    final r = _forPrompt(currentRecipe)..['mask_targets_available'] = [...maskTargets, 'top', 'bottom', 'center'];
     final kb = _retrieve('$request $followUp', stats);
     final prompt = '${kb == null || kb.isEmpty ? '' : kb.toPrompt()}'
         'Current edit values: ${jsonEncode(r)}\n'
@@ -264,6 +283,30 @@ class AiService {
         '${followUp.trim().isEmpty ? 'No follow-up: just review and polish.' : 'FOLLOW-UP request on the current edit: $followUp'}';
     final text = await _ask('$_systemPrompt\n$_refinePrompt', prompt, [beforeB64, afterB64]);
     return _enforce(AiPlan.fromJson(_extractJson(text), max: 1), kb);
+  }
+
+  /// Free-form JSON question about the photo (used by the AI coach).
+  Future<Map<String, dynamic>> askJson(String system, String prompt, List<String> images) async {
+    _checkKey();
+    return _extractJson(await _ask(system, prompt, images));
+  }
+
+  /// Recipe for a prompt, without LUT data or brush points.
+  static Map<String, dynamic> forPrompt(Map<String, dynamic> recipe) => _forPrompt(recipe);
+
+  /// Recipe as shown to the model: no LUT data, masks summarized (no brush points), no erase.
+  static Map<String, dynamic> _forPrompt(Map<String, dynamic> recipe) {
+    final r = cloneRecipe(recipe)
+      ..remove('lut')
+      ..remove('erase');
+    final masks = (r.remove('masks') as List?) ?? const [];
+    if (masks.isNotEmpty) {
+      r['masks'] = [
+        for (final m in masks.whereType<Map>())
+          {'name': m['name'], 'by_ai': m['by_ai'] == true, 'adjust': m['adjust'], 'target': m['target'] ?? ((m['components'] as List?)?.firstOrNull as Map?)?['type']}
+      ];
+    }
+    return r;
   }
 
   /// Skin cards' hard limits applied to every variation, and the cards' titles for the UI.
@@ -402,6 +445,44 @@ class AiService {
   }
 }
 
+final _maskAdjustRanges = <String, (double, double)>{
+  'exposure': (-1, 1),
+  for (final k in ['contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temperature', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze'])
+    k: (-0.6, 0.6),
+  'sharpen': (0, 0.6),
+  'noise_reduction': (0, 0.6),
+};
+
+/// Turn the model's {"target", "name", "adjust"} masks into engine masks. Unknown
+/// targets and keys are dropped and values clamped, so a model can't break the edit.
+List<Map<String, dynamic>> aiMasks(List list) {
+  final out = <Map<String, dynamic>>[];
+  for (final m in list.whereType<Map>()) {
+    final comp = switch (m['target']) {
+      'subject' || 'sky' || 'background' => {'type': m['target']},
+      'top' => {'type': 'linear', 'x0': 0.5, 'y0': 0.0, 'x1': 0.5, 'y1': 0.55},
+      'bottom' => {'type': 'linear', 'x0': 0.5, 'y0': 1.0, 'x1': 0.5, 'y1': 0.45},
+      'center' => {'type': 'radial', 'cx': 0.5, 'cy': 0.5, 'rx': 0.35, 'ry': 0.4, 'angle': 0.0, 'feather': 0.7},
+      _ => null,
+    };
+    if (comp == null || m['adjust'] is! Map) continue;
+    final adjust = <String, double>{};
+    (m['adjust'] as Map).forEach((k, v) {
+      final lim = _maskAdjustRanges[k];
+      if (lim != null && v is num && v != 0) adjust[k as String] = v.toDouble().clamp(lim.$1, lim.$2);
+    });
+    if (adjust.isEmpty) continue;
+    out.add({
+      'name': m['name'] is String && (m['name'] as String).isNotEmpty ? m['name'] : 'AI 마스크',
+      'components': [comp],
+      'adjust': adjust,
+      'by_ai': true,
+    });
+    if (out.length == 3) break;
+  }
+  return out;
+}
+
 /// Bounded deltas the AI may add on top of the baseline.
 final aiAdjustRanges = <String, (double, double)>{
   'exposure': (-1.5, 1.5),
@@ -420,8 +501,11 @@ class AiVariation implements AiVariationLike {
     this.adjust = const {},
     this.absolute = const {},
     this.referenceMatch = 0,
+    this.masks,
   });
   final String name;
+  /// AI masks (already engine-shaped), or null to keep the current ones.
+  final List<Map<String, dynamic>>? masks;
   final String reason;
   final Map<String, double> adjust;
   @override
@@ -430,7 +514,7 @@ class AiVariation implements AiVariationLike {
 
   @override
   AiVariation withAbsolute(Map<String, dynamic> absolute) => AiVariation(
-      name: name, reason: reason, adjust: adjust, absolute: absolute, referenceMatch: referenceMatch);
+      name: name, reason: reason, adjust: adjust, absolute: absolute, referenceMatch: referenceMatch, masks: masks);
 
   /// base + deltas (clamped to the recipe ranges) + absolute HSL / grading / curve values.
   Map<String, dynamic> toRecipe(Map<String, dynamic> base) {
@@ -440,6 +524,13 @@ class AiVariation implements AiVariationLike {
       r[e.key] = (getVal(r, e.key) + e.value).clamp(range.$1, range.$2);
     }
     if (absolute.isNotEmpty) r = mergeAiRecipe(r, absolute);
+    final m = masks;
+    if (m != null) {
+      // Replace earlier AI masks, keep the user's own.
+      final keep = ((r['masks'] as List?) ?? const []).whereType<Map>().where((x) => x['by_ai'] != true).toList();
+      r['masks'] = [...keep, ...m.map(cloneRecipe)];
+      if ((r['masks'] as List).isEmpty) r.remove('masks');
+    }
     r['name'] = name;
     r['category'] = 'AI';
     r['description'] = reason;
@@ -477,6 +568,7 @@ class AiPlan {
         adjust: adjust,
         absolute: absolute,
         referenceMatch: n(v['reference_match'], 0).clamp(0.0, 1.0),
+        masks: v['masks'] is List ? aiMasks(v['masks'] as List) : null,
       ));
       if (vars.length == max) break;
     }

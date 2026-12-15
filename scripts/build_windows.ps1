@@ -36,6 +36,9 @@ Copy-Item "$release\*" $dist -Recurse
 if (-not (Test-Path "$dist\photo_grade_engine.dll")) {
   Copy-Item (Join-Path $root "engine\target\release\photo_grade_engine.dll") $dist
 }
+if (-not (Test-Path "$dist\DirectML.dll")) {
+  Copy-Item (Join-Path $root "engine\target\release\DirectML.dll") $dist
+}
 $zip = Join-Path $root "dist\ACG-windows.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$dist\*" -DestinationPath $zip

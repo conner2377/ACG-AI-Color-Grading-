@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'coach.dart';
+
 // Design tokens: calm black + muted lavender (Spotify / Apple dark-mode feel).
 // Neutral graphite surfaces (no colour tint), one soft lavender accent used sparingly,
 // pill-shaped primary actions with dark text. Camera details (aperture mark, viewfinder
@@ -82,8 +84,27 @@ class AdjustSlider extends StatelessWidget {
         onChangeEnd: onChangeEnd,
       ),
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+    final help = sliderHelp[label];
+    return ValueListenableBuilder<String?>(
+      valueListenable: coachHighlight,
+      builder: (context, hl, child) {
+        if (hl == label && coachScrollTo == label) {
+          coachScrollTo = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted) Scrollable.ensureVisible(context, alignment: 0.3, duration: const Duration(milliseconds: 300));
+          });
+        }
+        return AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: hl == label ? accentDim : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: hl == label ? accent : Colors.transparent),
+        ),
+        child: child,
+      );
+      },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -96,6 +117,17 @@ class AdjustSlider extends StatelessWidget {
               padding: const EdgeInsets.only(left: 12, right: 12, top: 6),
               child: Row(children: [
                 Text(label, style: TextStyle(fontSize: 12.5, color: (value - reset).abs() < 1e-6 ? Colors.white70 : Colors.white)),
+                if (help != null)
+                  Tooltip(
+                    message: help,
+                    preferBelow: false,
+                    waitDuration: const Duration(milliseconds: 150),
+                    triggerMode: TooltipTriggerMode.tap,
+                    child: const Padding(
+                      padding: EdgeInsets.only(left: 5),
+                      child: Icon(Icons.help_outline, size: 13, color: Color(0xFF6A6A72)),
+                    ),
+                  ),
                 const Spacer(),
                 Text(shown, style: readout.copyWith(fontSize: 12.5, color: (value - reset).abs() < 1e-6 ? textDim : accent)),
               ]),
@@ -453,6 +485,9 @@ class _TinyIcon extends StatelessWidget {
         ),
       );
 }
+
+/// Button label that always stays on one line: it shrinks a little instead of wrapping.
+Widget oneLine(String text) => FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1, softWrap: false));
 
 /// Small uppercase-like group label used in panels.
 class PanelLabel extends StatelessWidget {

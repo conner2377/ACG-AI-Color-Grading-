@@ -90,6 +90,8 @@ add_custom_target(acg_engine ALL
   VERBATIM)
 add_dependencies(${BINARY_NAME} acg_engine)
 install(FILES "${ACG_ENGINE_DLL}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+# GPU runtime for the local AI models (masks, AI erase); ONNX Runtime itself is linked in.
+install(FILES "${ACG_ENGINE_DIR}/target/release/DirectML.dll" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)

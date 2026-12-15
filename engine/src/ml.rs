@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use anyhow::{anyhow, Context, Result};
+use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -39,9 +40,19 @@ pub fn available(name: &str) -> bool {
     s.dir.as_ref().is_some_and(|d| d.join(name).is_file())
 }
 
+/// LaMa's FFT blocks fail on DirectML, so it runs on the CPU. `ACG_ML_CPU=1` forces CPU.
+fn gpu(name: &str) -> bool {
+    name != INPAINT && std::env::var("ACG_ML_CPU").is_err()
+}
+
 /// Run a model with float inputs (in the model's input order); returns its first output.
-fn run(name: &'static str, inputs: Vec<(Vec<i64>, Vec<f32>)>) -> Result<(Vec<i64>, Vec<f32>)> {
+/// Load a model ahead of time (the inpainting model takes ~10 s to open).
+pub fn warmup(name: &'static str) -> Result<()> {
     let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    load(&mut st, name)
+}
+
+fn load(st: &mut State, name: &'static str) -> Result<()> {
     if !st.sessions.iter().any(|(n, _)| *n == name) {
         let path = st.dir.as_ref().map(|d| d.join(name)).filter(|p| p.is_file()).ok_or_else(|| anyhow!("AI 모델이 없어요: {name}"))?;
         if st.env.is_none() {
@@ -50,13 +61,22 @@ fn run(name: &'static str, inputs: Vec<(Vec<i64>, Vec<f32>)>) -> Result<(Vec<i64
         let env = st.env.as_ref().unwrap();
         let session = Session::builder(env)
             .map_err(|e| anyhow!("{e}"))?
-            .with_execution_providers([ort::ep::DirectML::default().build()])
+            // Full graph optimization takes ~10 s on the 200 MB inpainting model for little gain.
+            .with_optimization_level(if name == INPAINT { GraphOptimizationLevel::Level1 } else { GraphOptimizationLevel::Level3 })
+            .map_err(|e| anyhow!("{e}"))?
+            .with_execution_providers(if gpu(name) { vec![ort::ep::DirectML::default().build()] } else { vec![] })
             .map_err(|e| anyhow!("{e}"))?
             .commit_from_file(&path)
             .map_err(|e| anyhow!("{e}"))
             .with_context(|| format!("모델을 열 수 없어요: {name}"))?;
         st.sessions.push((name, session));
     }
+    Ok(())
+}
+
+fn run(name: &'static str, inputs: Vec<(Vec<i64>, Vec<f32>)>) -> Result<(Vec<i64>, Vec<f32>)> {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    load(&mut st, name)?;
     let session = &mut st.sessions.iter_mut().find(|(n, _)| *n == name).unwrap().1;
     let names: Vec<String> = session.inputs().iter().map(|o| o.name().to_string()).collect();
     let mut values = Vec::new();

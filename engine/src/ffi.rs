@@ -350,6 +350,16 @@ pub unsafe extern "C" fn acg_set_model_dir(dir: *const c_char) {
     }
 }
 
+/// Open a local AI model in the background so its first use is fast:
+/// 0 = subject, 1 = sky, 2 = erase. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn acg_ml_warmup(kind: u32) -> i32 {
+    use crate::ml::*;
+    let name = match kind { 0 => SUBJECT, 1 => SKY, _ => INPAINT };
+    if !available(name) { return -1 }
+    match warmup(name) { Ok(()) => 0, Err(e) => { set_error(format!("{e:#}")); -1 } }
+}
+
 /// JSON {"subject": bool, "sky": bool, "erase": bool}: which AI models are installed.
 #[unsafe(no_mangle)]
 pub extern "C" fn acg_models() -> *mut c_char {

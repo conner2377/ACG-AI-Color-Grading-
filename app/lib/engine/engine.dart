@@ -32,6 +32,10 @@ typedef _AiThumbN = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>, Uint32)
 typedef _AiThumbD = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>, int);
 typedef _CubeN = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _Str2N = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
+typedef _MaskN = Pointer<Uint8> Function(Pointer<Void>, Pointer<Utf8>, Uint32, Pointer<Uint32>, Pointer<Uint32>);
+typedef _MaskD = Pointer<Uint8> Function(Pointer<Void>, Pointer<Utf8>, int, Pointer<Uint32>, Pointer<Uint32>);
+typedef _SetDirN = Void Function(Pointer<Utf8>);
+typedef _SetDirD = void Function(Pointer<Utf8>);
 typedef _FreeN = Void Function(Pointer<Utf8>);
 typedef _FreeD = void Function(Pointer<Utf8>);
 
@@ -71,6 +75,10 @@ class _Lib {
   late final loadCube = _l.lookupFunction<_CubeN, _CubeN>('acg_load_cube');
   late final cullMeasure = _l.lookupFunction<_Str2N, _Str2N>('acg_cull_measure');
   late final cullGroup = _l.lookupFunction<_CubeN, _CubeN>('acg_cull_group');
+  late final renderMask = _l.lookupFunction<_MaskN, _MaskD>('acg_render_mask');
+  late final setModelDir = _l.lookupFunction<_SetDirN, _SetDirD>('acg_set_model_dir');
+  late final models = _l.lookupFunction<_StrN, _StrN>('acg_models');
+  late final warmup = _l.lookupFunction<Int32 Function(Uint32), int Function(int)>('acg_ml_warmup');
   late final lastError = _l.lookupFunction<_StrN, _StrN>('acg_last_error');
   late final stringFree = _l.lookupFunction<_FreeN, _FreeD>('acg_string_free');
 
@@ -112,6 +120,19 @@ Frame _render(_Lib lib, int addr, String recipe, int? thumb) {
     return Frame(w.value, h.value, Uint8List.fromList(px.asTypedList(n)));
   });
 }
+
+/// Folder with the local AI model files. Each isolate loads the engine library on its
+/// own, but the library (and this setting) is shared by the whole process.
+void engineSetModelDir(String dir) => using((arena) => _Lib().setModelDir(dir.toNativeUtf8(allocator: arena)));
+
+/// Which local AI models are installed: {subject, sky, erase}.
+Map<String, bool> engineModels() {
+  final lib = _Lib();
+  return (jsonDecode(lib.takeString(lib.models())) as Map).map((k, v) => MapEntry(k as String, v == true));
+}
+
+/// Open a local AI model in the background (0 subject, 1 sky, 2 erase) so it's ready.
+Future<void> engineWarmup(int kind) => Isolate.run(() => _Lib().warmup(kind));
 
 /// Built-in templates (synchronous, small).
 List<Map<String, dynamic>> enginePresets() {
@@ -184,6 +205,18 @@ class EngineSession {
   Future<Frame> renderThumb(Map<String, dynamic> recipe, {int size = 220}) {
     final json = jsonEncode(recipe);
     return _run((lib, a) => _render(lib, a, json, size));
+  }
+
+  /// Where mask [index] acts, as a red overlay the size of the preview.
+  Future<Frame> renderMask(Map<String, dynamic> recipe, int index) {
+    final json = jsonEncode(recipe);
+    return _run((lib, a) => using((arena) {
+          final w = arena<Uint32>();
+          final h = arena<Uint32>();
+          final px = lib.renderMask(Pointer.fromAddress(a), json.toNativeUtf8(allocator: arena), index, w, h);
+          if (px == nullptr) throw EngineException(lib.error());
+          return Frame(w.value, h.value, Uint8List.fromList(px.asTypedList(w.value * h.value * 4)));
+        }));
   }
 
   /// Full-resolution export. `.jpg` uses [jpegQuality]; `.png`/`.tif` are 16-bit lossless.
