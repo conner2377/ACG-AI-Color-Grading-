@@ -3,25 +3,29 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-// Design tokens: a soft, slightly violet-tinted dark UI with one violet accent.
-// Camera details (aperture mark, viewfinder corners, AF-point selection, dial ticks)
-// are used sparingly as accents, not as decoration everywhere.
-const accent = Color(0xFF8B6CFF);
-const accentDim = Color(0x298B6CFF);
-const accent2 = Color(0xFF6E4BFF);
+// Design tokens: calm black + muted lavender (Spotify / Apple dark-mode feel).
+// Neutral graphite surfaces (no colour tint), one soft lavender accent used sparingly,
+// pill-shaped primary actions with dark text. Camera details (aperture mark, viewfinder
+// corners, AF-point selection, dial ticks, shutter button) stay as quiet accents.
+const accent = Color(0xFFA59AE0); // muted lavender
+const accentDim = Color(0x24A59AE0);
+const accent2 = Color(0xFF8F83CF);
 const accentGradient = LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: [Color(0xFF9B7DFF), Color(0xFF6E4BFF)],
+  colors: [Color(0xFFADA2E6), Color(0xFF968AD4)],
 );
-const bgColor = Color(0xFF0B0B0F);
-const surfaceColor = Color(0xFF121218);
-const cardColor = Color(0xFF1A1A22);
-const borderColor = Color(0xFF25252F);
-const textDim = Color(0xFF8E8E9E);
-const onAccent = Color(0xFFFFFFFF);
+const bgColor = Color(0xFF000000); // true black, like Spotify / iOS dark
+const surfaceColor = Color(0xFF0F0F10);
+const cardColor = Color(0xFF1A1A1C);
+const raisedColor = Color(0xFF26262A); // selected segment, hover fills
+const fieldColor = Color(0xFF151517); // inputs, segmented-control tracks
+const borderColor = Color(0xFF232326);
+const textDim = Color(0xFF94949C);
+const onAccent = Color(0xFF0B0B0C); // dark text on the lavender pill
+const glassColor = Color(0xD91C1C1E); // floating pills over photos
 const plateGradient = LinearGradient(colors: [surfaceColor, surfaceColor]);
-const radius = 12.0;
+const radius = 14.0;
 
 /// EVF-style readout text (slider values, counters).
 const readout = TextStyle(
@@ -333,7 +337,7 @@ class HistogramView extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         height: height,
         margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-        decoration: BoxDecoration(color: const Color(0xFF0E0E0E), borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(12)),
         child: data == null ? null : CustomPaint(painter: _HistPainter(data!), size: Size.infinite),
       );
 }
@@ -393,7 +397,7 @@ class LookCard extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             color: cardColor,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(color: selected ? accent : Colors.transparent, width: 1.5),
           ),
           clipBehavior: Clip.antiAlias,
@@ -457,11 +461,10 @@ class PanelLabel extends StatelessWidget {
   final Widget? trailing;
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 12, 4),
+        padding: const EdgeInsets.fromLTRB(16, 18, 12, 6),
         child: Row(children: [
-          Text(text, style: const TextStyle(color: Color(0xFFA9ABB1), fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 1.4)),
-          const SizedBox(width: 8),
-          const Expanded(child: Divider(color: borderColor, height: 1)),
+          Text(text, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+          const Spacer(),
           if (trailing != null) ...[const SizedBox(width: 8), trailing!],
         ]),
       );
@@ -487,18 +490,18 @@ class SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-        decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(16)),
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(radius)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           InkWell(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(radius),
             onTap: onToggle,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
               child: Row(children: [
                 Icon(icon, size: 20, color: accent),
                 const SizedBox(width: 10),
-                Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
                 const Spacer(),
                 ?trailing,
                 Icon(open ? Icons.expand_less : Icons.expand_more, color: textDim),
@@ -511,35 +514,45 @@ class SectionCard extends StatelessWidget {
       );
 }
 
-/// Primary button: violet gradient, rounded.
-class GradientButton extends StatelessWidget {
+/// Primary button: a solid lavender pill with dark text (Spotify-style), no glow.
+class GradientButton extends StatefulWidget {
   const GradientButton({super.key, required this.label, this.icon, this.onPressed});
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
   @override
+  State<GradientButton> createState() => _GradientButtonState();
+}
+
+class _GradientButtonState extends State<GradientButton> {
+  bool hover = false, down = false;
+  @override
   Widget build(BuildContext context) {
-    final on = onPressed != null;
-    return Opacity(
-      opacity: on ? 1 : 0.45,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: accentGradient,
-          borderRadius: BorderRadius.circular(10),
-          boxShadow: on ? const [BoxShadow(color: Color(0x406E4BFF), blurRadius: 16, offset: Offset(0, 4))] : null,
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: onPressed,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-              child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-                if (icon != null) ...[Icon(icon, size: 17, color: Colors.white), const SizedBox(width: 8)],
-                Text(label, style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white, fontSize: 13.5)),
-              ]),
+    final on = widget.onPressed != null;
+    return MouseRegion(
+      cursor: on ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: (_) => setState(() => hover = true),
+      onExit: (_) => setState(() => hover = false),
+      child: GestureDetector(
+        onTapDown: on ? (_) => setState(() => down = true) : null,
+        onTapCancel: () => setState(() => down = false),
+        onTapUp: (_) => setState(() => down = false),
+        onTap: widget.onPressed,
+        child: AnimatedScale(
+          duration: const Duration(milliseconds: 110),
+          scale: down ? 0.96 : (hover && on ? 1.03 : 1),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+            decoration: BoxDecoration(
+              color: on ? (hover ? const Color(0xFFB4AAEA) : accent) : const Color(0xFF2E2E33),
+              borderRadius: BorderRadius.circular(100),
             ),
+            child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+              if (widget.icon != null) ...[Icon(widget.icon, size: 17, color: on ? onAccent : textDim), const SizedBox(width: 7)],
+              Text(widget.label,
+                  style: TextStyle(fontWeight: FontWeight.w700, color: on ? onAccent : textDim, fontSize: 13.5, letterSpacing: -0.1)),
+            ]),
           ),
         ),
       ),
@@ -569,7 +582,7 @@ class _AperturePainter extends CustomPainter {
     final rect = Rect.fromCircle(center: c, radius: r);
     if (filled) canvas.drawCircle(c, r, Paint()..shader = accentGradient.createShader(rect));
     final line = Paint()
-      ..color = filled ? Colors.white : accent
+      ..color = filled ? onAccent : accent
       ..style = PaintingStyle.stroke
       ..strokeWidth = math.max(1.2, r * 0.11)
       ..strokeCap = StrokeCap.round;

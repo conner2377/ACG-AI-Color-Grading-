@@ -425,9 +425,12 @@ class _AiPanelState extends State<AiPanel> {
             margin: const EdgeInsets.fromLTRB(12, 14, 12, 4),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: accentDim,
-              border: Border.all(color: accent.withValues(alpha: 0.35)),
-              borderRadius: BorderRadius.circular(8),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0x33A59AE0), Color(0x0FA59AE0)],
+              ),
+              borderRadius: BorderRadius.circular(radius),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const Row(children: [
@@ -499,7 +502,6 @@ class _AiPanelState extends State<AiPanel> {
               const SizedBox(width: 8),
               FilledButton.tonal(
                 onPressed: busy ? null : () => _runAi(),
-                style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
                 child: const Text('요청대로 보정'),
               ),
             ]),
@@ -532,7 +534,7 @@ class _AiPanelState extends State<AiPanel> {
             Container(
               margin: const EdgeInsets.fromLTRB(12, 14, 12, 0),
               padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: cardColor, border: Border.all(color: borderColor), borderRadius: BorderRadius.circular(6)),
+              decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(radius)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text('선택한 결과에서 이어서 부탁하기 · 지금 ${c.aiRound}차',
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),

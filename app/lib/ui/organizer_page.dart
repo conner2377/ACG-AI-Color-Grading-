@@ -266,7 +266,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
             foregroundDecoration: BoxDecoration(border: Border.all(color: dragOver ? accent : Colors.transparent, width: 2)),
             child: Column(children: [
               _topBar(),
-              if (progress != null) LinearProgressIndicator(value: progressValue, minHeight: 2, color: accent, backgroundColor: borderColor),
+              if (progress != null) LinearProgressIndicator(value: progressValue, minHeight: 2, color: accent, backgroundColor: raisedColor),
               Expanded(child: has ? _list() : _empty()),
               if (has) _bottomBar(),
             ]),
@@ -279,7 +279,6 @@ class _OrganizerPageState extends State<OrganizerPage> {
   Widget _topBar() => Container(
         height: 56,
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: borderColor))),
         child: Row(children: [
           if (!widget.embedded) ...[
             IconButton(tooltip: '돌아가기', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back, size: 20)),
@@ -288,17 +287,15 @@ class _OrganizerPageState extends State<OrganizerPage> {
             const SizedBox(width: 12),
           ] else
             const SizedBox(width: 8),
-          if (folder == null)
-            const Text('연사 중 베스트 컷 고르기 · 남길 사진만 새 폴더로', style: TextStyle(color: textDim, fontSize: 13))
-          else
-            Flexible(
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.folder_outlined, size: 16, color: textDim),
-                const SizedBox(width: 6),
-                Flexible(child: Text(folder!, overflow: TextOverflow.ellipsis, style: const TextStyle(color: textDim, fontSize: 13))),
-              ]),
-            ),
-          const Spacer(),
+          Expanded(
+            child: folder == null
+                ? const Text('연사 중 베스트 컷 고르기 · 남길 사진만 새 폴더로', style: TextStyle(color: textDim, fontSize: 13))
+                : Row(children: [
+                    const Icon(Icons.folder_outlined, size: 16, color: textDim),
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(folder!, overflow: TextOverflow.ellipsis, style: const TextStyle(color: textDim, fontSize: 13))),
+                  ]),
+          ),
           if (progress != null) ...[
             const ApertureSpinner(size: 15),
             const SizedBox(width: 8),
@@ -351,18 +348,18 @@ class _OrganizerPageState extends State<OrganizerPage> {
     return Tooltip(
       message: tip,
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(100),
         onTap: () => setState(() => layout = value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
           width: 34,
           height: 30,
-          decoration: BoxDecoration(color: on ? const Color(0xFF26263A) : null, borderRadius: BorderRadius.circular(8)),
+          decoration: BoxDecoration(color: on ? Colors.white : null, borderRadius: BorderRadius.circular(100)),
           child: value == 0
-              ? Icon(icon, size: 17, color: on ? accent : textDim)
+              ? Icon(icon, size: 17, color: on ? onAccent : textDim)
               : Center(
                   child: Text('${value}x',
-                      style: readout.copyWith(fontSize: 12, fontWeight: FontWeight.w700, color: on ? accent : textDim)),
+                      style: readout.copyWith(fontSize: 12, fontWeight: FontWeight.w700, color: on ? onAccent : textDim)),
                 ),
         ),
       ),
@@ -395,7 +392,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
           const SizedBox(width: 12),
           Container(
             padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(color: const Color(0xFF15151C), border: Border.all(color: borderColor), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(100)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               _layoutButton(0, Icons.view_agenda_outlined, '연사 묶음별로 보기'),
               for (var n = 1; n <= 4; n++) _layoutButton(n, Icons.grid_view, '한 줄에 $n장씩'),
@@ -469,10 +466,10 @@ class _OrganizerPageState extends State<OrganizerPage> {
   Widget _tile(_Shot s, {required double height, BoxFit fit = BoxFit.cover, int burst = 1}) {
     final on = selected.contains(s.path);
     final badge = switch (s.verdict) {
-      'best' => ('추천', accent, Colors.white),
-      'variation' => ('다른 컷', const Color(0xFF3B82F6), Colors.white),
-      'duplicate' => ('거의 같음', const Color(0xCC2A2A34), Colors.white),
-      'weaker' => ('아쉬움', const Color(0xCC2A2A34), Colors.white),
+      'best' => ('추천', accent, onAccent),
+      'variation' => ('다른 컷', Colors.white, onAccent),
+      'duplicate' => ('거의 같음', glassColor, Colors.white),
+      'weaker' => ('아쉬움', glassColor, Colors.white),
       _ => null,
     };
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -482,7 +479,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: Container(
-          decoration: BoxDecoration(color: const Color(0xFF101015), borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(radius)),
           clipBehavior: Clip.antiAlias,
           child: Stack(fit: StackFit.expand, children: [
             AnimatedOpacity(
@@ -506,13 +503,13 @@ class _OrganizerPageState extends State<OrganizerPage> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(color: badge.$2, borderRadius: BorderRadius.circular(20)),
-                    child: Text(badge.$1, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: badge.$3)),
+                    child: Text(badge.$1, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: badge.$3)),
                   ),
                 if (burst > 1 && layout > 0) ...[
                   const SizedBox(width: 5),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(color: const Color(0xCC111116), borderRadius: BorderRadius.circular(20)),
+                    decoration: BoxDecoration(color: glassColor, borderRadius: BorderRadius.circular(20)),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       const Icon(Icons.burst_mode_outlined, size: 12, color: Colors.white70),
                       const SizedBox(width: 3),
@@ -530,12 +527,11 @@ class _OrganizerPageState extends State<OrganizerPage> {
                 width: 24,
                 height: 24,
                 decoration: BoxDecoration(
-                  gradient: on ? accentGradient : null,
-                  color: on ? null : const Color(0x66000000),
+                  color: on ? accent : const Color(0x66000000),
                   shape: BoxShape.circle,
                   border: Border.all(color: on ? Colors.transparent : Colors.white70, width: 1.5),
                 ),
-                child: on ? const Icon(Icons.check, size: 15, color: Colors.white) : null,
+                child: on ? const Icon(Icons.check, size: 15, color: onAccent) : null,
               ),
             ),
             if (height > 160)
@@ -717,7 +713,7 @@ class _ViewerState extends State<_Viewer> {
       child: Focus(
         autofocus: true,
         child: Dialog.fullscreen(
-          backgroundColor: const Color(0xFF060608),
+          backgroundColor: bgColor,
           child: Column(children: [
             SizedBox(
               height: 60,
@@ -788,9 +784,10 @@ class _ViewerState extends State<_Viewer> {
                           duration: const Duration(milliseconds: 150),
                           padding: const EdgeInsets.fromLTRB(8, 8, 18, 8),
                           decoration: BoxDecoration(
-                            color: const Color(0xE6141419),
-                            border: Border.all(color: on ? accent : borderColor),
+                            color: glassColor,
+                            border: Border.all(color: on ? accent : Colors.transparent),
                             borderRadius: BorderRadius.circular(40),
+                            boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 24, offset: Offset(0, 6))],
                           ),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
                             Container(
@@ -805,10 +802,9 @@ class _ViewerState extends State<_Viewer> {
                                 duration: const Duration(milliseconds: 150),
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  gradient: on ? accentGradient : null,
-                                  color: on ? null : Colors.white24,
+                                  color: on ? accent : Colors.white24,
                                 ),
-                                child: on ? const Icon(Icons.check, size: 16, color: Colors.white) : null,
+                                child: on ? const Icon(Icons.check, size: 16, color: onAccent) : null,
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -856,7 +852,7 @@ class _ViewerState extends State<_Viewer> {
                             child: Container(
                               width: 12,
                               height: 12,
-                              decoration: const BoxDecoration(shape: BoxShape.circle, gradient: accentGradient),
+                              decoration: const BoxDecoration(shape: BoxShape.circle, color: accent),
                             ),
                           ),
                       ]),
@@ -880,8 +876,8 @@ class _NavButton extends StatelessWidget {
   Widget build(BuildContext context) => Opacity(
         opacity: onTap == null ? 0.25 : 1,
         child: Material(
-          color: const Color(0xCC17171D),
-          shape: const CircleBorder(side: BorderSide(color: borderColor)),
+          color: glassColor,
+          shape: const CircleBorder(),
           child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: Padding(padding: const EdgeInsets.all(10), child: Icon(icon))),
         ),
       );
