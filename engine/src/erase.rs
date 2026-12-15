@@ -1,0 +1,264 @@
+//! AI erase: remove what the user painted over and fill it in naturally.
+//!
+//! Unlike every other tool this one creates pixels, so it is kept apart and stays
+//! non-destructive: a layer stores only the brush strokes, and the filled patch is cached
+//! per session (recomputed when the photo is reopened). Pixels outside the brushed area
+//! are never changed. The fill is made at native resolution when the area is small
+//! (a 512² crop around it), otherwise on a downscaled crop that is upscaled back with the
+//! seam color matched and the surrounding grain/noise added again.
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::color::*;
+use crate::mask::{Brush, Stroke};
+use crate::pipeline::{blur, Image};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EraseLayer {
+    pub id: String,
+    /// Brush strokes in normalized original-photo coordinates.
+    pub strokes: Vec<Stroke>,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// A filled area at full resolution (linear light) with its soft coverage.
+#[derive(Clone, Debug)]
+pub struct Patch {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
+    pub rgb: Vec<Rgb>,
+    pub alpha: Vec<f32>,
+}
+
+impl Patch {
+    /// Blend onto `img`, which may be a downscaled copy of the `full`-sized photo.
+    pub fn composite(&self, img: &mut Image, full: (usize, usize)) {
+        let s = img.width as f32 / full.0.max(1) as f32;
+        let iw = img.width;
+        let tx0 = (self.x as f32 * s).floor() as usize;
+        let ty0 = (self.y as f32 * s).floor() as usize;
+        let tx1 = (((self.x + self.w) as f32 * s).ceil() as usize).min(img.width);
+        let ty1 = (((self.y + self.h) as f32 * s).ceil() as usize).min(img.height);
+        for ty in ty0..ty1 {
+            for tx in tx0..tx1 {
+                // Full-res block covered by this target pixel.
+                let fx0 = (tx as f32 / s) as usize;
+                let fy0 = (ty as f32 / s) as usize;
+                let fx1 = (((tx + 1) as f32 / s) as usize).max(fx0 + 1);
+                let fy1 = (((ty + 1) as f32 / s) as usize).max(fy0 + 1);
+                let n = ((fx1 - fx0) * (fy1 - fy0)) as f32;
+                let (mut a, mut c) = (0.0f32, [0.0f32; 3]);
+                for fy in fy0.max(self.y)..fy1.min(self.y + self.h) {
+                    for fx in fx0.max(self.x)..fx1.min(self.x + self.w) {
+                        let i = (fy - self.y) * self.w + (fx - self.x);
+                        let al = self.alpha[i];
+                        a += al;
+                        for k in 0..3 {
+                            c[k] += self.rgb[i][k] * al;
+                        }
+                    }
+                }
+                if a > 0.0 {
+                    let p = &mut img.data[ty * iw + tx];
+                    let keep = 1.0 - a / n;
+                    for k in 0..3 {
+                        p[k] = p[k] * keep + c[k] / n;
+                    }
+                }
+            }
+        }
+    }
+}
+
+const S: usize = 512;
+
+/// Fill the brushed area of `full` (linear). `inpaint` is the model (512² display image,
+/// mask 1 = fill) so tests can plug in a stand-in. Returns None when nothing is painted.
+pub fn compute(full: &Image, strokes: &[Stroke], inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>) -> anyhow::Result<Option<Patch>> {
+    let (fw, fh) = (full.width, full.height);
+    let l = fw.max(fh) as f32;
+    let aspect = (fw as f32 / l, fh as f32 / l);
+    let brush = Brush::new(strokes, aspect);
+    let Some(bb) = brush.bounds() else { return Ok(None) };
+    // Soft brush coverage over its bounding box (pixels).
+    let bx0 = ((bb[0] * l).floor().max(0.0) as usize).min(fw - 1);
+    let by0 = ((bb[1] * l).floor().max(0.0) as usize).min(fh - 1);
+    let bx1 = ((bb[2] * l).ceil() as usize).clamp(bx0 + 1, fw);
+    let by1 = ((bb[3] * l).ceil() as usize).clamp(by0 + 1, fh);
+    let (bw, bh) = (bx1 - bx0, by1 - by0);
+    let soft: Vec<f32> = (0..bw * bh)
+        .into_par_iter()
+        .map(|i| brush.at((bx0 + i % bw) as f32 / l + 0.5 / l, (by0 + i / bw) as f32 / l + 0.5 / l))
+        .collect();
+    // Tight box of what is actually painted.
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for (i, &v) in soft.iter().enumerate() {
+        if v > 0.0 {
+            let (x, y) = (bx0 + i % bw, by0 + i / bw);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+    }
+    if x1 == 0 {
+        return Ok(None);
+    }
+    // Context crop around it: at least 512² (native resolution when the area is small).
+    let dil = ((l / 600.0) as usize).max(3);
+    let side = (x1 - x0).max(y1 - y0) + 2 * dil;
+    let c = ((side as f32 * 1.8) as usize).max(S);
+    let (cw, ch) = (c.min(fw), c.min(fh));
+    let cx0 = ((x0 + x1) / 2).saturating_sub(cw / 2).min(fw - cw);
+    let cy0 = ((y0 + y1) / 2).saturating_sub(ch / 2).min(fh - ch);
+    // Fill mask in the crop: painted area grown a little so no object rim is left.
+    let mut hard = vec![0.0f32; cw * ch];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if soft[(y - by0) * bw + (x - bx0)] > 0.01 && x >= cx0 && x < cx0 + cw && y >= cy0 && y < cy0 + ch {
+                hard[(y - cy0) * cw + (x - cx0)] = 1.0;
+            }
+        }
+    }
+    let grown = crate::local::box_mean(&hard, cw, ch, dil);
+    let hard: Vec<f32> = grown.iter().map(|&v| if v > 1e-4 { 1.0 } else { 0.0 }).collect();
+
+    let orig: Vec<Rgb> = (0..cw * ch).map(|i| full.data[(cy0 + i / cw) * fw + cx0 + i % cw].map(|v| linear_to_srgb(v.min(1.0)))).collect();
+    let crop = Image { width: cw, height: ch, data: orig.clone() };
+    let scale = (S as f32 / cw.max(ch) as f32).min(1.0);
+    let small = if scale < 1.0 { crop.downscale(S) } else { crop.clone() };
+    let (rw, rh) = (small.width, small.height);
+    let small_mask: Vec<f32> = if scale < 1.0 {
+        let m = Image { width: cw, height: ch, data: hard.iter().map(|&v| [v, v, v]).collect() }.downscale(S);
+        m.data.iter().map(|p| if p[0] > 0.0 { 1.0 } else { 0.0 }).collect()
+    } else {
+        hard.clone()
+    };
+    // Pad to 512² by repeating the edge.
+    let mut inp = vec![[0.0f32; 3]; S * S];
+    let mut msk = vec![0.0f32; S * S];
+    for y in 0..S {
+        for x in 0..S {
+            let (sx, sy) = (x.min(rw - 1), y.min(rh - 1));
+            inp[y * S + x] = small.data[sy * rw + sx];
+            if x < rw && y < rh {
+                msk[y * S + x] = small_mask[sy * rw + sx];
+                if msk[y * S + x] > 0.0 {
+                    inp[y * S + x] = [0.0; 3];
+                }
+            }
+        }
+    }
+    let out = inpaint(&inp, &msk)?;
+    let filled = Image { width: rw, height: rh, data: (0..rw * rh).map(|i| out[(i / rw) * S + i % rw]).collect() };
+    let mut fill = if scale < 1.0 { crate::ml::resize(&filled, cw, ch).data } else { filled.data };
+
+    // Seam match: carry the low-frequency difference from just outside the hole inside.
+    let rad = (side / 6).clamp(4, 200);
+    let keep: Vec<f32> = hard.iter().map(|&v| 1.0 - v).collect();
+    let wsum = blur(&keep, cw, ch, rad);
+    for k in 0..3 {
+        let diff: Vec<f32> = (0..cw * ch).map(|i| (orig[i][k] - fill[i][k]) * keep[i]).collect();
+        let d = blur(&diff, cw, ch, rad);
+        for i in 0..cw * ch {
+            if hard[i] > 0.0 {
+                fill[i][k] += d[i] / wsum[i].max(1e-3);
+            }
+        }
+    }
+    // Grain match: put back the fine noise of the surroundings that the fill lacks.
+    let hp = |px: &[Rgb]| -> Vec<f32> {
+        let lum: Vec<f32> = px.iter().map(|&c| luma(c)).collect();
+        let b = blur(&lum, cw, ch, 1);
+        lum.iter().zip(b.iter()).map(|(a, b)| a - b).collect()
+    };
+    let std_of = |v: &[f32], sel: &dyn Fn(usize) -> bool| {
+        let (mut s, mut n) = (0.0f64, 0usize);
+        for (i, &x) in v.iter().enumerate() {
+            if sel(i) {
+                s += (x * x) as f64;
+                n += 1;
+            }
+        }
+        if n == 0 { 0.0 } else { (s / n as f64).sqrt() as f32 }
+    };
+    let ring = std_of(&hp(&orig), &|i| hard[i] == 0.0);
+    let inner = std_of(&hp(&fill), &|i| hard[i] > 0.0);
+    let extra = (ring * ring - inner * inner).max(0.0).sqrt();
+    if extra > 1e-4 {
+        for (i, p) in fill.iter_mut().enumerate() {
+            if hard[i] > 0.0 {
+                let (x, y) = ((cx0 + i % cw) as u32, (cy0 + i / cw) as u32);
+                let n = (noise(x, y, 1) + noise(x, y, 2) + noise(x, y, 3) - 1.5) * 2.0 * extra;
+                for v in p.iter_mut() {
+                    *v += n;
+                }
+            }
+        }
+    }
+
+    // Patch over the painted box, alpha = soft brush coverage.
+    let (pw, ph) = (x1 - x0, y1 - y0);
+    let mut rgb = Vec::with_capacity(pw * ph);
+    let mut alpha = Vec::with_capacity(pw * ph);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let a = soft[(y - by0) * bw + (x - bx0)];
+            let inside = x >= cx0 && x < cx0 + cw && y >= cy0 && y < cy0 + ch;
+            if inside {
+                let i = (y - cy0) * cw + (x - cx0);
+                rgb.push(fill[i].map(|v| srgb_to_linear(v.clamp(0.0, 1.0))));
+                alpha.push(a);
+            } else {
+                rgb.push(full.data[y * fw + x]);
+                alpha.push(0.0);
+            }
+        }
+    }
+    Ok(Some(Patch { x: x0, y: y0, w: pw, h: ph, rgb, alpha }))
+}
+
+#[inline]
+fn noise(x: u32, y: u32, k: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x8da6_b343) ^ y.wrapping_mul(0xd816_3841) ^ k.wrapping_mul(0x9e37_79b9);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 16;
+    (h & 0xffff) as f32 / 65535.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_only_inside_and_matches_surroundings() {
+        // Grey photo with a red dot; a stand-in model that paints everything green.
+        let (w, h) = (800, 600);
+        let mut img = Image::new(w, h);
+        img.data.fill([0.2, 0.2, 0.2]);
+        for y in 290..310 {
+            for x in 390..410 {
+                img.data[y * w + x] = [0.9, 0.0, 0.0];
+            }
+        }
+        let strokes = vec![Stroke { points: vec![[0.5, 0.5]], radius: 0.03, feather: 0.2, flow: 1.0, erase: false }];
+        let green = |_: &[Rgb], _: &[f32]| Ok(vec![[0.0, 1.0, 0.0]; S * S]);
+        let p = compute(&img, &strokes, &green).unwrap().unwrap();
+        let mut out = img.clone();
+        p.composite(&mut out, (w, h));
+        // Seam matching pulls the wrong-colored fill back to the surrounding grey.
+        let c = out.data[300 * w + 400];
+        assert!((c[0] - 0.2).abs() < 0.08 && (c[1] - 0.2).abs() < 0.08, "{c:?}");
+        // Far away nothing changed.
+        assert_eq!(out.data[10 * w + 10], img.data[10 * w + 10]);
+        // Downscaled preview composite also covers the dot.
+        let mut small = img.downscale(200);
+        p.composite(&mut small, (w, h));
+        assert!(small.data[75 * 200 + 100][0] < 0.4);
+    }
+}

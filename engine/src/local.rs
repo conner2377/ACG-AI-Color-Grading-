@@ -125,6 +125,30 @@ pub fn guided(p: &[f32], w: usize, h: usize, radius: usize, eps: f32) -> Vec<f32
     out
 }
 
+/// Guided filter of `p` steered by a different `guide` image (He et al.): used to snap a
+/// coarse AI mask onto the photo's real edges (hair, branches, a skyline).
+pub fn guided_by(guide: &[f32], p: &[f32], w: usize, h: usize, radius: usize, eps: f32) -> Vec<f32> {
+    let r = radius.max(1);
+    let mi = box_mean(guide, w, h, r);
+    let mp = box_mean(p, w, h, r);
+    let ii: Vec<f32> = guide.par_iter().map(|v| v * v).collect();
+    let ip: Vec<f32> = guide.par_iter().zip(p.par_iter()).map(|(a, b)| a * b).collect();
+    let mii = box_mean(&ii, w, h, r);
+    let mip = box_mean(&ip, w, h, r);
+    let (a, b): (Vec<f32>, Vec<f32>) = (0..w * h)
+        .into_par_iter()
+        .map(|i| {
+            let var = (mii[i] - mi[i] * mi[i]).max(0.0);
+            let cov = mip[i] - mi[i] * mp[i];
+            let a = cov / (var + eps);
+            (a, mp[i] - a * mi[i])
+        })
+        .unzip();
+    let ma = box_mean(&a, w, h, r);
+    let mb = box_mean(&b, w, h, r);
+    (0..w * h).into_par_iter().map(|i| (ma[i] * guide[i] + mb[i]).clamp(0.0, 1.0)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

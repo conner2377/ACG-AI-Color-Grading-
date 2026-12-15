@@ -127,6 +127,13 @@ pub struct Recipe {
     /// Optional 3D LUT applied in display space, blended by `lut_strength`.
     pub lut: Option<Lut3d>,
     pub lut_strength: f32,
+
+    /// Local adjustments (masks), applied after the global edit.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<crate::mask::MaskLayer>,
+    /// AI erase layers (filled before anything else; removable, never baked in).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub erase: Vec<crate::erase::EraseLayer>,
 }
 
 impl Default for Recipe {
@@ -182,6 +189,8 @@ impl Default for Recipe {
             monochrome: false,
             lut: None,
             lut_strength: 1.0,
+            masks: Vec::new(),
+            erase: Vec::new(),
         }
     }
 }

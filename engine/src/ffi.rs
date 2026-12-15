@@ -33,6 +33,10 @@ unsafe fn in_str<'a>(p: *const c_char) -> Option<&'a str> {
 pub struct Session {
     full: Image,
     preview: Image,
+    /// AI selections (subject / sky), computed the first time a mask needs them.
+    seg: Option<crate::mask::Seg>,
+    /// Filled AI-erase patches, keyed by the erase layers up to and including each one.
+    patches: std::collections::HashMap<String, Option<crate::erase::Patch>>,
     /// Last rendered preview as RGBA8 (kept alive for the caller to read).
     rgba: Vec<u8>,
     thumb: Vec<u8>,
@@ -59,6 +63,78 @@ fn parse_recipe(json: *const c_char) -> Result<Recipe, String> {
     }
 }
 
+fn erase_keys(r: &Recipe) -> Vec<(String, &crate::erase::EraseLayer)> {
+    let visible: Vec<&crate::erase::EraseLayer> = r.erase.iter().filter(|e| !e.hidden).collect();
+    (0..visible.len())
+        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| &e.strokes).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
+        .collect()
+}
+
+/// Compute what the recipe needs and the session doesn't have yet: AI selections for
+/// masks, filled patches for erase layers (slow the first time only).
+fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
+    if s.seg.is_none() && r.masks.iter().any(|m| m.components.iter().any(|c| c.shape.needs_ai())) {
+        let disp = io::linear_to_display(&s.preview);
+        let mut seg = crate::mask::Seg::default();
+        if crate::ml::available(crate::ml::SUBJECT) {
+            seg.subject = crate::ml::subject(&disp).ok();
+        }
+        if crate::ml::available(crate::ml::SKY) {
+            seg.sky = crate::ml::sky(&disp).ok();
+        }
+        s.seg = Some(seg);
+    }
+    let keys = erase_keys(r);
+    let mut base: Option<Image> = None;
+    for (i, (key, layer)) in keys.iter().enumerate() {
+        if s.patches.contains_key(key) {
+            continue;
+        }
+        // Each layer is filled on top of the ones before it.
+        let src = base.get_or_insert_with(|| {
+            let mut img = s.full.clone();
+            for (k, _) in &keys[..i] {
+                if let Some(Some(p)) = s.patches.get(k) {
+                    p.composite(&mut img, (s.full.width, s.full.height));
+                }
+            }
+            img
+        });
+        let patch = crate::erase::compute(src, &layer.strokes, &|img, m| crate::ml::inpaint(img, m)).map_err(|e| format!("AI 지우기: {e:#}"))?;
+        if let Some(p) = &patch {
+            p.composite(src, (s.full.width, s.full.height));
+        }
+        s.patches.insert(key.clone(), patch);
+    }
+    Ok(())
+}
+
+fn ctx<'a>(s: &'a Session, r: &Recipe) -> crate::pipeline::Ctx<'a> {
+    crate::pipeline::Ctx {
+        seg: s.seg.clone().unwrap_or_default(),
+        patches: erase_keys(r).iter().filter_map(|(k, _)| s.patches.get(k).and_then(|p| p.as_ref())).collect(),
+        full: (s.full.width, s.full.height),
+    }
+}
+
+/// Prepare + render `img` (the full photo or a downscaled copy of it).
+fn render(s: &mut Session, r: &Recipe, which: Which) -> Result<Image, String> {
+    prepare(s, r)?;
+    let c = ctx(s, r);
+    Ok(match which {
+        Which::Preview => crate::pipeline::apply_ctx(r, &s.preview, &c),
+        Which::Full => crate::pipeline::apply_ctx(r, &s.full, &c),
+        Which::Small(n) => crate::pipeline::apply_ctx(r, &s.preview.downscale(n), &c),
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Which {
+    Preview,
+    Full,
+    Small(usize),
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn acg_last_error() -> *mut c_char {
     LAST_ERROR.with(|l| l.borrow().as_ref().map(|c| out_string(c.to_string_lossy().into_owned())))
@@ -83,7 +159,7 @@ pub unsafe extern "C" fn acg_open(path: *const c_char, preview_size: u32) -> *mu
     match io::load(path) {
         Ok(full) => {
             let preview = full.downscale(preview_size.max(64) as usize);
-            Box::into_raw(Box::new(Session { full, preview, rgba: Vec::new(), thumb: Vec::new() }))
+            Box::into_raw(Box::new(Session { full, preview, seg: None, patches: Default::default(), rgba: Vec::new(), thumb: Vec::new() }))
         }
         Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
     }
@@ -116,7 +192,7 @@ pub unsafe extern "C" fn acg_size(s: *const Session, w: *mut u32, h: *mut u32) {
 pub unsafe extern "C" fn acg_render_preview(s: *mut Session, recipe_json: *const c_char, w: *mut u32, h: *mut u32) -> *const u8 {
     let s = &mut *s;
     let r = match parse_recipe(recipe_json) { Ok(r) => r, Err(e) => { set_error(e); return std::ptr::null() } };
-    let out = apply(&r, &s.preview);
+    let out = match render(s, &r, Which::Preview) { Ok(o) => o, Err(e) => { set_error(e); return std::ptr::null() } };
     to_rgba(&out, &mut s.rgba);
     *w = out.width as u32;
     *h = out.height as u32;
@@ -131,8 +207,7 @@ pub unsafe extern "C" fn acg_render_preview(s: *mut Session, recipe_json: *const
 pub unsafe extern "C" fn acg_render_thumb(s: *mut Session, recipe_json: *const c_char, size: u32, w: *mut u32, h: *mut u32) -> *const u8 {
     let s = &mut *s;
     let r = match parse_recipe(recipe_json) { Ok(r) => r, Err(e) => { set_error(e); return std::ptr::null() } };
-    let small = s.preview.downscale(size.max(16) as usize);
-    let out = apply(&r, &small);
+    let out = match render(s, &r, Which::Small(size.max(16) as usize)) { Ok(o) => o, Err(e) => { set_error(e); return std::ptr::null() } };
     to_rgba(&out, &mut s.thumb);
     *w = out.width as u32;
     *h = out.height as u32;
@@ -144,8 +219,8 @@ pub unsafe extern "C" fn acg_render_thumb(s: *mut Session, recipe_json: *const c
 /// # Safety
 /// `s` live; strings valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn acg_export(s: *const Session, recipe_json: *const c_char, path: *const c_char, jpeg_quality: u32) -> i32 {
-    let s = &*s;
+pub unsafe extern "C" fn acg_export(s: *mut Session, recipe_json: *const c_char, path: *const c_char, jpeg_quality: u32) -> i32 {
+    let s = &mut *s;
     let Some(path) = in_str(path) else { set_error("invalid path"); return -1 };
     let r = match parse_recipe(recipe_json) { Ok(r) => r, Err(e) => { set_error(e); return -1 } };
     let p = Path::new(path);
@@ -153,7 +228,8 @@ pub unsafe extern "C" fn acg_export(s: *const Session, recipe_json: *const c_cha
         io::Format::Jpeg(_) => io::Format::Jpeg(jpeg_quality.clamp(1, 100) as u8),
         f => f,
     };
-    match io::save(&apply(&r, &s.full), p, fmt) {
+    let out = match render(s, &r, Which::Full) { Ok(o) => o, Err(e) => { set_error(e); return -1 } };
+    match io::save(&out, p, fmt) {
         Ok(()) => 0,
         Err(e) => { set_error(format!("{e:#}")); -1 }
     }
@@ -223,10 +299,10 @@ pub unsafe extern "C" fn acg_match_reference(s: *const Session, base_json: *cons
 /// # Safety
 /// `s` live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn acg_ai_thumbnail_b64(s: *const Session, recipe_json: *const c_char, size: u32) -> *mut c_char {
-    let s = &*s;
+pub unsafe extern "C" fn acg_ai_thumbnail_b64(s: *mut Session, recipe_json: *const c_char, size: u32) -> *mut c_char {
+    let s = &mut *s;
     let r = match parse_recipe(recipe_json) { Ok(r) => r, Err(e) => { set_error(e); return std::ptr::null_mut() } };
-    let out = apply(&r, &s.preview.downscale(size.max(64) as usize));
+    let out = match render(s, &r, Which::Small(size.max(64) as usize)) { Ok(o) => o, Err(e) => { set_error(e); return std::ptr::null_mut() } };
     let rgb: Vec<u8> = out.data.iter().flat_map(|p| p.map(|v| (v * 255.0 + 0.5) as u8)).collect();
     let mut buf = Vec::new();
     use image::ImageEncoder;
@@ -262,6 +338,54 @@ pub unsafe extern "C" fn acg_load_cube(path: *const c_char) -> *mut c_char {
         }
         Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
     }
+}
+
+/// Where the local AI model files are (the app downloads them there).
+/// # Safety
+/// `dir` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_set_model_dir(dir: *const c_char) {
+    if let Some(d) = in_str(dir) {
+        crate::ml::set_model_dir(d);
+    }
+}
+
+/// JSON {"subject": bool, "sky": bool, "erase": bool}: which AI models are installed.
+#[unsafe(no_mangle)]
+pub extern "C" fn acg_models() -> *mut c_char {
+    use crate::ml::*;
+    out_string(serde_json::json!({ "subject": available(SUBJECT), "sky": available(SKY), "erase": available(INPAINT) }).to_string())
+}
+
+/// Overlay of mask `index` on the preview (RGBA, red with alpha = mask weight), for
+/// showing where a mask acts. Pointer valid until the next thumbnail call.
+/// # Safety
+/// As `acg_render_preview`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_render_mask(s: *mut Session, recipe_json: *const c_char, index: u32, w: *mut u32, h: *mut u32) -> *const u8 {
+    let s = &mut *s;
+    let mut r = match parse_recipe(recipe_json) { Ok(r) => r, Err(e) => { set_error(e); return std::ptr::null() } };
+    let i = index as usize;
+    if i >= r.masks.len() { set_error("no such mask"); return std::ptr::null() }
+    let mut layer = r.masks[i].clone();
+    layer.amount = 1.0;
+    r.masks.truncate(i);
+    if let Err(e) = prepare(s, &Recipe { masks: vec![layer.clone()], ..r.clone() }) { set_error(e); return std::ptr::null() }
+    let c = ctx(s, &r);
+    let out = crate::pipeline::apply_ctx(&r, &s.preview, &c);
+    let (ow, oh) = (out.width, out.height);
+    let guide: Vec<f32> = out.data.iter().map(|&p| crate::color::luma(p)).collect();
+    let (sw, sh) = (s.preview.width as f32, s.preview.height as f32);
+    let l = sw.max(sh);
+    let map = crate::pipeline::source_uv(&r, s.preview.width, s.preview.height, ow, oh);
+    let m = crate::mask::weights(&layer, ow, oh, (sw / l, sh / l), &map, &guide, &c.seg);
+    s.thumb.clear();
+    for v in m {
+        s.thumb.extend_from_slice(&[255, 64, 96, (v.clamp(0.0, 1.0) * 150.0) as u8]);
+    }
+    *w = ow as u32;
+    *h = oh as u32;
+    s.thumb.as_ptr()
 }
 
 fn base64(data: &[u8]) -> String {

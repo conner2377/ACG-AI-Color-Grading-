@@ -493,6 +493,81 @@ fn dehaze(lin: &mut [Rgb], w: usize, h: usize, amount: f32) {
 /// tone, saturation, hue and grading happen in OKLab so lightness and color don't bleed
 /// into each other; skin tones get only part of the styling (`skin_protect`).
 pub fn apply(r: &Recipe, input: &Image) -> Image {
+    apply_ctx(r, input, &Ctx::default())
+}
+
+/// What a render needs besides the recipe: the photo's cached AI selections and the
+/// filled patches of its AI erase layers (in the order of `r.erase`).
+#[derive(Default)]
+pub struct Ctx<'a> {
+    pub seg: crate::mask::Seg,
+    pub patches: Vec<&'a crate::erase::Patch>,
+    /// Size of the full-resolution photo the patches were made on.
+    pub full: (usize, usize),
+}
+
+/// Full render: AI erase patches, the global edit, then the masks.
+pub fn apply_ctx(r: &Recipe, input: &Image, ctx: &Ctx) -> Image {
+    let erased;
+    let src = if ctx.patches.is_empty() {
+        input
+    } else {
+        let mut e = input.clone();
+        for p in &ctx.patches {
+            p.composite(&mut e, ctx.full);
+        }
+        erased = e;
+        &erased
+    };
+    let mut out = grade(r, src, true);
+    if !r.masks.is_empty() {
+        let (sw, sh) = (src.width as f32, src.height as f32);
+        let l = sw.max(sh);
+        let map = source_uv(r, src.width, src.height, out.width, out.height);
+        crate::mask::apply_masks(&r.masks, &mut out, (sw / l, sh / l), &map, &ctx.seg);
+    }
+    out
+}
+
+/// Maps an output pixel (after crop / straighten / rotate / flip) back to normalized
+/// coordinates in the original photo. Mirrors [`geometry`].
+pub fn source_uv(r: &Recipe, in_w: usize, in_h: usize, out_w: usize, out_h: usize) -> impl Fn(usize, usize) -> (f32, f32) + Sync {
+    let turns = r.rotate90 % 4;
+    let (iw, ih) = (in_w as f32, in_h as f32);
+    let (rw, rh) = if turns % 2 == 1 { (ih, iw) } else { (iw, ih) };
+    let [cx, cy, cw, ch] = if r.has_geometry() { r.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]).map(|v| v.clamp(0.0, 1.0)) } else { [0.0, 0.0, 1.0, 1.0] };
+    let cw = cw.clamp(0.01, 1.0 - cx);
+    let ch = ch.clamp(0.01, 1.0 - cy);
+    let angle = r.angle;
+    let s = if angle.abs() < 1e-3 { 1.0 } else { straighten_scale(rw, rh, angle) };
+    let (sin, cos) = if angle.abs() < 1e-3 { (0.0, 1.0) } else { angle.to_radians().sin_cos() };
+    let (fh, fv) = (r.flip_h, r.flip_v);
+    let (ow, oh) = (out_w as f32, out_h as f32);
+    move |x, y| {
+        let nx = cx + (x as f32 + 0.5) / ow * cw - 0.5;
+        let ny = cy + (y as f32 + 0.5) / oh * ch - 0.5;
+        let (gx, gy) = (nx * rw * s, ny * rh * s);
+        let mut px = gx * cos - gy * sin + rw * 0.5;
+        let mut py = gx * sin + gy * cos + rh * 0.5;
+        if fh {
+            px = rw - px;
+        }
+        if fv {
+            py = rh - py;
+        }
+        let (ox, oy) = match turns {
+            1 => (py, ih - px),
+            2 => (iw - px, ih - py),
+            3 => (iw - py, px),
+            _ => (px, py),
+        };
+        ((ox / iw).clamp(0.0, 1.0), (oy / ih).clamp(0.0, 1.0))
+    }
+}
+
+/// The global edit. `rolloff` = soft highlight shoulder on the way to display (off for
+/// mask passes, which re-grade an already finished image).
+pub fn grade(r: &Recipe, input: &Image, rolloff: bool) -> Image {
     let geo;
     let input = if r.has_geometry() {
         geo = geometry(r, input);
@@ -570,7 +645,7 @@ pub fn apply(r: &Recipe, input: &Image) -> Image {
     // Encode to display space (with highlight roll-off).
     let mut out: Vec<Rgb> = lin
         .par_iter()
-        .map(|c| c.map(|v| linear_to_srgb(shoulder(v))))
+        .map(|c| c.map(|v| linear_to_srgb(if rolloff { shoulder(v) } else { v.min(1.0) })))
         .collect();
     drop(lin);
 
@@ -818,6 +893,21 @@ mod tests {
         let r = Recipe { exposure: 1.0, ..Default::default() };
         let out = apply(&r, &img);
         assert!(out.data[0][0] > linear_to_srgb(0.18) + 0.1);
+    }
+
+    #[test]
+    fn source_uv_matches_geometry() {
+        // Mark one pixel, transform the image, and check the mapping finds it again.
+        let (w, h) = (40, 30);
+        let mut img = Image::new(w, h);
+        img.data[7 * w + 31] = [1.0, 1.0, 1.0];
+        for (rot, fh, fv) in [(0u8, false, false), (1, false, false), (2, true, false), (3, false, true), (1, true, true)] {
+            let r = Recipe { rotate90: rot, flip_h: fh, flip_v: fv, crop: Some([0.1, 0.0, 0.8, 1.0]), ..Default::default() };
+            let out = geometry(&r, &img);
+            let i = out.data.iter().position(|p| p[0] > 0.5).expect("marked pixel kept");
+            let (u, v) = source_uv(&r, w, h, out.width, out.height)(i % out.width, i / out.width);
+            assert!(((u * w as f32) - 31.5).abs() < 1.0 && ((v * h as f32) - 7.5).abs() < 1.0, "rot {rot}: {u},{v}");
+        }
     }
 
     #[test]
