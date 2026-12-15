@@ -16,6 +16,7 @@ pub mod lut;
 pub mod mask;
 pub mod matching;
 pub mod ml;
+pub mod upright;
 pub mod pipeline;
 pub mod polish;
 pub mod presets;

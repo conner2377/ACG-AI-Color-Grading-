@@ -365,7 +365,10 @@ class EditorController extends ChangeNotifier {
   }
 
   /// Kept when a look or AI edit is applied: framing, masks, erase layers and the profile.
-  static const _geometryKeys = ['angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'profile'];
+  static const _geometryKeys = [
+    'angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'profile',
+    'distortion', 'vertical', 'horizontal', 'defringe',
+  ];
 
   static Map<String, dynamic> withGeometryOf(Map<String, dynamic> r, Map<String, dynamic> geo) {
     final out = cloneRecipe(r);
@@ -803,6 +806,22 @@ class EditorController extends ChangeNotifier {
       requestTab = '마스크';
     }
     notifyListeners();
+  }
+
+  /// Auto upright: [verticals] = also fix converging verticals (buildings), else level only.
+  Future<void> autoUpright({required bool verticals}) async {
+    final s = session;
+    if (s == null) return;
+    final res = await withBusy('기울어진 선을 찾는 중…', () => s.autoUpright(recipe));
+    if (res == null) return;
+    editGeometry((r) {
+      r['angle'] = (((res['angle'] as num).toDouble()) * 10).round() / 10;
+      if (verticals) {
+        r['vertical'] = ((res['vertical'] as num).toDouble() * 100).round() / 100;
+      } else {
+        r.remove('vertical');
+      }
+    }, commit: true);
   }
 
   /// Show blown highlights (red) and crushed shadows (blue) on the preview.

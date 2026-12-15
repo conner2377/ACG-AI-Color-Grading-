@@ -82,6 +82,7 @@ class _Lib {
   late final models = _l.lookupFunction<_StrN, _StrN>('acg_models');
   late final warmup = _l.lookupFunction<Int32 Function(Uint32), int Function(int)>('acg_ml_warmup');
   late final photoThumb = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Uint32), Pointer<Utf8> Function(Pointer<Utf8>, int)>('acg_photo_thumb_b64');
+  late final autoUpright = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>)>('acg_auto_upright');
   late final lastError = _l.lookupFunction<_StrN, _StrN>('acg_last_error');
   late final stringFree = _l.lookupFunction<_FreeN, _FreeD>('acg_string_free');
 
@@ -244,6 +245,13 @@ class EngineSession {
               path.toNativeUtf8(allocator: arena), jpegQuality);
           if (rc != 0) throw EngineException(lib.error());
         }));
+  }
+
+  /// Straighten angle and vertical perspective that make lines straight: {angle, vertical}.
+  Future<Map<String, dynamic>> autoUpright(Map<String, dynamic> recipe) {
+    final json = jsonEncode(recipe);
+    return _run((lib, a) => using((arena) =>
+        jsonDecode(lib.takeString(lib.autoUpright(Pointer.fromAddress(a), json.toNativeUtf8(allocator: arena)))) as Map<String, dynamic>));
   }
 
   /// Analysis + auto-graded candidates: {stats, candidates: [recipe...]}.

@@ -438,6 +438,18 @@ pub unsafe extern "C" fn acg_photo_thumb_b64(path: *const c_char, size: u32) -> 
     out_string(base64(&buf))
 }
 
+/// Auto upright for the photo as turned/flipped by `recipe_json`: {"angle", "vertical"}.
+/// # Safety
+/// `s` live; `recipe_json` a valid C string or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_auto_upright(s: *const Session, recipe_json: *const c_char) -> *mut c_char {
+    let s = &*s;
+    let r = match parse_recipe(recipe_json) { Ok(r) => r, Err(e) => { set_error(e); return std::ptr::null_mut() } };
+    let oriented = crate::pipeline::geometry(&Recipe { rotate90: r.rotate90, flip_h: r.flip_h, flip_v: r.flip_v, ..Default::default() }, &s.preview);
+    let (angle, vertical) = crate::upright::auto_upright(&oriented);
+    out_string(serde_json::json!({ "angle": angle, "vertical": vertical }).to_string())
+}
+
 /// JSON photo statistics (for AI prompts and UI).
 /// # Safety
 /// `s` live.

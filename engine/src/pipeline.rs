@@ -338,9 +338,50 @@ fn bilinear(img: &Image, x: f32, y: f32) -> Rgb {
 
 /// Apply crop / straighten / rotate / flip. Plain crops, flips and quarter turns copy
 /// pixels exactly; only straightening resamples (bilinear).
+/// Lens + perspective correction as a map from a point of the corrected image to the
+/// uncorrected one (pixels of a `w`×`h` image). Zoomed so no empty border shows.
+pub fn lens_map(r: &Recipe, w: f32, h: f32) -> impl Fn(f32, f32) -> (f32, f32) + Sync {
+    let (cx, cy, l) = (w * 0.5, h * 0.5, w.max(h) * 0.5);
+    let (d, v, hz) = (r.distortion.clamp(-1.0, 1.0) * 0.25, r.vertical.clamp(-1.0, 1.0) * 0.5, r.horizontal.clamp(-1.0, 1.0) * 0.5);
+    let raw = move |qx: f32, qy: f32| {
+        let den = (1.0 + v * qy + hz * qx).max(0.2);
+        let (px, py) = (qx / den, qy / den);
+        let k = 1.0 + d * (px * px + py * py);
+        (px * k, py * k)
+    };
+    // Largest overshoot of the frame's edge: zoom in by that much.
+    let (ex, ey) = (cx / l, cy / l);
+    let mut m = 1.0f32;
+    for i in 0..=32 {
+        let t = i as f32 / 32.0 * 2.0 - 1.0;
+        for (qx, qy) in [(t * ex, -ey), (t * ex, ey), (-ex, t * ey), (ex, t * ey)] {
+            let (sx, sy) = raw(qx, qy);
+            m = m.max(sx.abs() / ex).max(sy.abs() / ey);
+        }
+    }
+    let s = 1.0 / m;
+    move |x: f32, y: f32| {
+        let (sx, sy) = raw((x - cx) / l * s, (y - cy) / l * s);
+        (sx * l + cx, sy * l + cy)
+    }
+}
+
 pub fn geometry(r: &Recipe, input: &Image) -> Image {
     let mut img = rotate90(input, r.rotate90);
     flip(&mut img, r.flip_h, r.flip_v);
+    if r.has_lens() {
+        let f = lens_map(r, img.width as f32, img.height as f32);
+        let src = img;
+        let mut out = Image::new(src.width, src.height);
+        let w = src.width;
+        out.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                let (sx, sy) = f(x as f32 + 0.5, y as f32 + 0.5);
+                *px = bilinear(&src, sx - 0.5, sy - 0.5);
+            }
+        });
+        img = out;
+    }
     let (w, h) = (img.width as f32, img.height as f32);
     let [cx, cy, cw, ch] = r.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]).map(|v| v.clamp(0.0, 1.0));
     let cw = cw.clamp(0.01, 1.0 - cx);
@@ -543,12 +584,16 @@ pub fn source_uv(r: &Recipe, in_w: usize, in_h: usize, out_w: usize, out_h: usiz
     let (sin, cos) = if angle.abs() < 1e-3 { (0.0, 1.0) } else { angle.to_radians().sin_cos() };
     let (fh, fv) = (r.flip_h, r.flip_v);
     let (ow, oh) = (out_w as f32, out_h as f32);
+    let lens = r.has_lens().then(|| lens_map(r, rw, rh));
     move |x, y| {
         let nx = cx + (x as f32 + 0.5) / ow * cw - 0.5;
         let ny = cy + (y as f32 + 0.5) / oh * ch - 0.5;
         let (gx, gy) = (nx * rw * s, ny * rh * s);
         let mut px = gx * cos - gy * sin + rw * 0.5;
         let mut py = gx * sin + gy * cos + rh * 0.5;
+        if let Some(f) = &lens {
+            (px, py) = f(px, py);
+        }
         if fh {
             px = rw - px;
         }
@@ -620,6 +665,26 @@ pub fn grade(r: &Recipe, input: &Image, rolloff: bool) -> Image {
 
     if r.dehaze != 0.0 {
         dehaze(&mut lin, w, h, r.dehaze);
+    }
+
+    // Lens fringing: purple / green halos right next to high-contrast edges lose their color.
+    if r.defringe > 0.0 {
+        let y: Vec<f32> = lin.par_iter().map(|&c| luma(c).max(0.0).sqrt()).collect();
+        let near = blur(&y, w, h, 2);
+        let mx: Vec<f32> = y.par_iter().zip(near.par_iter()).map(|(a, b)| (a - b).abs()).collect();
+        let edge = blur(&mx, w, h, 2);
+        let k = r.defringe.clamp(0.0, 1.0);
+        lin.par_iter_mut().zip(edge.par_iter()).for_each(|(c, &e)| {
+            let e = smoothstep(0.01, 0.06, e) * k;
+            if e <= 0.0 {
+                return;
+            }
+            let lab = linear_to_oklab(*c);
+            let purple = smoothstep(0.0, 0.03, lab[1]) * smoothstep(0.0, 0.03, -lab[2]);
+            let green = smoothstep(0.0, 0.03, -lab[1]);
+            let f = 1.0 - e * purple.max(green);
+            *c = oklab_to_linear_gamut([lab[0], lab[1] * f, lab[2] * f]);
+        });
     }
 
     // Film halation / bloom: glow from highlights, computed in linear light.
@@ -919,6 +984,15 @@ mod tests {
             let (u, v) = source_uv(&r, w, h, out.width, out.height)(i % out.width, i / out.width);
             assert!(((u * w as f32) - 31.5).abs() < 1.0 && ((v * h as f32) - 7.5).abs() < 1.0, "rot {rot}: {u},{v}");
         }
+        // With lens / perspective correction: the brightest output pixel maps back to the mark.
+        let (w, h) = (120, 90);
+        let mut img = Image::new(w, h);
+        img.data[30 * w + 80] = [1.0, 1.0, 1.0];
+        let r = Recipe { rotate90: 1, vertical: 0.5, distortion: 0.4, horizontal: -0.2, angle: 3.0, ..Default::default() };
+        let out = geometry(&r, &img);
+        let i = (0..out.data.len()).max_by(|&a, &b| out.data[a][0].total_cmp(&out.data[b][0])).unwrap();
+        let (u, v) = source_uv(&r, w, h, out.width, out.height)(i % out.width, i / out.width);
+        assert!(((u * w as f32) - 80.5).abs() < 1.5 && ((v * h as f32) - 30.5).abs() < 1.5, "lens: {u},{v}");
     }
 
     #[test]

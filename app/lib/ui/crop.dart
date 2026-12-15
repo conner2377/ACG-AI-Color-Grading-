@@ -258,6 +258,34 @@ class CropPanel extends StatelessWidget {
           ),
         ]),
       ),
+      const PanelLabel('렌즈·원근'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+        child: Row(children: [
+          Expanded(child: OutlinedButton(onPressed: () => c.autoUpright(verticals: true), child: oneLine('자동 세우기'))),
+          const SizedBox(width: 8),
+          Expanded(child: OutlinedButton(onPressed: () => c.autoUpright(verticals: false), child: oneLine('수평만 맞추기'))),
+        ]),
+      ),
+      for (final (label, key) in const [('세로 원근 (건물 세우기)', 'vertical'), ('가로 원근', 'horizontal'), ('렌즈 왜곡', 'distortion')])
+        AdjustSlider(
+          label: label,
+          value: (c.recipe[key] as num?)?.toDouble() ?? 0,
+          min: -1,
+          max: 1,
+          display: (v) => '${(v * 100).round()}',
+          onChanged: (v) => c.editGeometry((r) => v == 0 ? r.remove(key) : r[key] = v),
+          onChangeEnd: (_) => c.commitHistory(),
+        ),
+      AdjustSlider(
+        label: '색 번짐 제거',
+        value: (c.recipe['defringe'] as num?)?.toDouble() ?? 0,
+        min: 0,
+        max: 1,
+        display: (v) => '${(v * 100).round()}',
+        onChanged: (v) => c.edit((r) => r['defringe'] = v),
+        onChangeEnd: (_) => c.commitHistory(),
+      ),
       const Padding(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
         child: Text('사진 위 모서리를 끌어 크기를, 안쪽을 끌어 위치를 바꿉니다. 다른 도구로 가면 잘린 결과가 보여요.',

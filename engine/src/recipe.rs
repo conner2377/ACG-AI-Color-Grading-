@@ -49,6 +49,13 @@ pub struct Recipe {
     pub flip_v: bool,
     /// Crop rectangle [x, y, w, h] normalized to the rotated frame. None = full frame.
     pub crop: Option<[f32; 4]>,
+    /// Lens correction: barrel (+) / pincushion (-) distortion removal (-1..1).
+    pub distortion: f32,
+    /// Perspective: vertical / horizontal keystone (-1..1), e.g. to make buildings straight.
+    pub vertical: f32,
+    pub horizontal: f32,
+    /// Remove purple/green color fringes along high-contrast edges (0..1).
+    pub defringe: f32,
 
     // --- Light ---
     /// Exposure in stops (-5..5).
@@ -151,6 +158,10 @@ impl Default for Recipe {
             flip_h: false,
             flip_v: false,
             crop: None,
+            distortion: 0.0,
+            vertical: 0.0,
+            horizontal: 0.0,
+            defringe: 0.0,
             cal_red_hue: 0.0,
             cal_red_sat: 0.0,
             cal_green_hue: 0.0,
@@ -207,7 +218,12 @@ impl Recipe {
 
     /// The geometry part only is non-identity.
     pub fn has_geometry(&self) -> bool {
-        self.angle != 0.0 || self.rotate90 % 4 != 0 || self.flip_h || self.flip_v || self.crop.is_some()
+        self.angle != 0.0 || self.rotate90 % 4 != 0 || self.flip_h || self.flip_v || self.crop.is_some() || self.has_lens()
+    }
+
+    /// Lens / perspective warp is non-identity.
+    pub fn has_lens(&self) -> bool {
+        self.distortion != 0.0 || self.vertical != 0.0 || self.horizontal != 0.0
     }
 
     /// The recipe with its profile folded in: the profile's base adds to the sliders,

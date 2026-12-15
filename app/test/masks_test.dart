@@ -11,6 +11,7 @@ void main() {
       {'rotate90': 2, 'flip_h': true},
       {'rotate90': 3, 'flip_v': true, 'crop': [0.1, 0.2, 0.6, 0.5]},
       {'angle': 7.5, 'crop': [0.05, 0.0, 0.9, 0.8]},
+      {'angle': -3.0, 'vertical': 0.6, 'distortion': -0.4, 'horizontal': 0.2, 'rotate90': 1},
     ]) {
       final g = GeoMap(r, 6000, 4000);
       for (final p in const [Offset(0.1, 0.2), Offset(0.5, 0.5), Offset(0.9, 0.7)]) {
