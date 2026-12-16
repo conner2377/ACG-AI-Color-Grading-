@@ -439,6 +439,34 @@ pub unsafe extern "C" fn acg_photo_thumb_b64(path: *const c_char, size: u32) -> 
     out_string(base64(&buf))
 }
 
+/// Merge photos into one: `kind` 0 = HDR, 1 = panorama. `paths_json` = ["...", ...] in
+/// shooting order; the result is saved as a 16-bit PNG at `out_path`. 0 = ok.
+/// # Safety
+/// Valid C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_merge(kind: u32, paths_json: *const c_char, out_path: *const c_char) -> i32 {
+    let (Some(paths), Some(out)) = (in_str(paths_json), in_str(out_path)) else { set_error("null"); return -1 };
+    let run = || -> anyhow::Result<()> {
+        let paths: Vec<String> = serde_json::from_str(paths)?;
+        anyhow::ensure!(paths.len() <= 12, "한 번에 12장까지 합칠 수 있어요");
+        let frames = paths.iter().map(|p| io::load(std::path::Path::new(p))).collect::<anyhow::Result<Vec<_>>>()?;
+        let mut img = if kind == 0 { crate::merge::hdr(&frames)? } else { crate::merge::panorama(&frames)? };
+        // Fit the brightest highlights (99.9th percentile) under white: 16 bits keep the shadows.
+        let mut l: Vec<f32> = img.data.iter().step_by(13).map(|c| c[0].max(c[1]).max(c[2])).collect();
+        let k = (l.len() * 999 / 1000).min(l.len() - 1);
+        l.select_nth_unstable_by(k, f32::total_cmp);
+        let top = l[k];
+        if top > 1.0 {
+            img.data.iter_mut().for_each(|p| *p = p.map(|v| (v / top).clamp(0.0, 1.0)));
+        }
+        io::save(&img, out, io::Format::Png16)
+    };
+    match run() {
+        Ok(()) => 0,
+        Err(e) => { set_error(format!("{e:#}")); -1 }
+    }
+}
+
 /// Dust / blemish spots on the original photo: JSON [{u, v, r, du, dv}] (see spots::Spot).
 /// # Safety
 /// `s` live.

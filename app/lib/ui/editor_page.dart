@@ -121,6 +121,43 @@ class _EditorPageState extends State<EditorPage> {
     await c.openPhoto(path);
   }
 
+  /// Photo merge: HDR from bracketed exposures, or a panorama from overlapping frames.
+  Future<void> _merge() async {
+    final files = await openFiles(acceptedTypeGroups: [_photoTypes]);
+    if (files.length < 2 || !mounted) {
+      if (files.length == 1) c.setError('합칠 사진을 2장 이상 골라 주세요');
+      return;
+    }
+    final paths = [for (final f in files) f.path]..sort();
+    final pano = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('사진 ${paths.length}장 합치기'),
+        content: const SizedBox(
+          width: 380,
+          child: Text(
+              'HDR: 같은 자리에서 밝기만 다르게 찍은 사진을 합쳐, 하늘도 안 날아가고 그늘도 안 뭉개지게 만들어요.\n\n'
+              '파노라마: 몸을 돌려 가며 옆으로(또는 위아래로) 겹치게 찍은 사진을 한 장으로 이어 붙여요. 파일 이름 순서대로 이어요.\n\n'
+              '결과는 첫 사진 옆에 16비트 PNG로 저장되고 바로 열려요.',
+              style: TextStyle(height: 1.5, fontSize: 13)),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          OutlinedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('파노라마')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('HDR')),
+        ],
+      ),
+    );
+    if (pano == null) return;
+    final first = paths.first;
+    final out = p.join(p.dirname(first), '${p.basenameWithoutExtension(first)}_${pano ? '파노라마' : 'HDR'}.png');
+    final ok = await c.withBusy(pano ? '파노라마를 이어 붙이는 중…' : 'HDR로 합치는 중…', () async {
+      await engineMerge(panorama: pano, paths: paths, out: out);
+      return true;
+    });
+    if (ok == true && mounted) await _openPath(out);
+  }
+
   Future<void> _open() async {
     final f = await openFile(acceptedTypeGroups: [_photoTypes]);
     if (f != null) await _openPath(f.path);
@@ -470,6 +507,7 @@ class _EditorPageState extends State<EditorPage> {
           ),
         const Spacer(),
         if (mode == 0 && wide) _iconBtn('사진 열기 (Ctrl+O)', Icons.folder_open_outlined, _open),
+        if (mode == 0 && wide) _iconBtn('여러 장 합치기 (HDR·파노라마)', Icons.layers_outlined, _merge),
         if (has) ...[
           _iconBtn('되돌리기 (Ctrl+Z)', Icons.undo, c.canUndo ? c.undo : null),
           if (wide) _iconBtn('다시 하기 (Ctrl+Y)', Icons.redo, c.canRedo ? c.redo : null),
@@ -510,7 +548,22 @@ class _EditorPageState extends State<EditorPage> {
 
     final Widget body;
     if (!has) {
-      body = StartScreen(c: c, onOpen: _open, onOpenPath: _openPath, onOrganize: _organize);
+      body = Stack(children: [
+        Positioned.fill(child: StartScreen(c: c, onOpen: _open, onOpenPath: _openPath, onOrganize: _organize, onMerge: _merge)),
+        if (c.busy != null)
+          Positioned.fill(
+            child: ColoredBox(
+              color: Colors.black54,
+              child: Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.4, color: accent)),
+                  const SizedBox(height: 12),
+                  Text(c.busy!, style: readout.copyWith(fontSize: 13)),
+                ]),
+              ),
+            ),
+          ),
+      ]);
     } else if (wide) {
       body = Row(children: [
         Expanded(child: _viewerArea()),
@@ -643,7 +696,8 @@ class AcgLogo extends StatelessWidget {
 
 /// First screen, kept plain: the mark, the two main actions and recent photos.
 class StartScreen extends StatelessWidget {
-  const StartScreen({super.key, required this.c, required this.onOpen, required this.onOpenPath, required this.onOrganize});
+  const StartScreen({super.key, required this.c, required this.onOpen, required this.onOpenPath, required this.onOrganize, required this.onMerge});
+  final VoidCallback onMerge;
   final EditorController c;
   final VoidCallback onOpen;
   final ValueChanged<String> onOpenPath;
@@ -677,8 +731,14 @@ class StartScreen extends StatelessWidget {
                 _StartAction(
                   icon: Icons.photo_library_outlined,
                   title: '사진 정리',
-                  subtitle: '폴더에서 베스트 컷 고르기',
+                  subtitle: '베스트 컷 고르기, 폴더 나누기',
                   onTap: onOrganize,
+                ),
+                _StartAction(
+                  icon: Icons.layers_outlined,
+                  title: '사진 합치기',
+                  subtitle: 'HDR, 파노라마',
+                  onTap: onMerge,
                 ),
               ]),
               if (recent.isNotEmpty) ...[

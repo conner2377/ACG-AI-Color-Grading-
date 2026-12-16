@@ -77,6 +77,7 @@ class _Lib {
   late final loadCube = _l.lookupFunction<_CubeN, _CubeN>('acg_load_cube');
   late final cullMeasure = _l.lookupFunction<_Str2N, _Str2N>('acg_cull_measure');
   late final cullGroup = _l.lookupFunction<_CubeN, _CubeN>('acg_cull_group');
+  late final merge = _l.lookupFunction<Int32 Function(Uint32, Pointer<Utf8>, Pointer<Utf8>), int Function(int, Pointer<Utf8>, Pointer<Utf8>)>('acg_merge');
   late final renderMask = _l.lookupFunction<_MaskN, _MaskD>('acg_render_mask');
   late final setModelDir = _l.lookupFunction<_SetDirN, _SetDirD>('acg_set_model_dir');
   late final models = _l.lookupFunction<_StrN, _StrN>('acg_models');
@@ -169,6 +170,15 @@ Future<Map<String, dynamic>> engineCullMeasure(List<String> paths, String? cache
 Future<String> enginePhotoThumb(String path, int size) => Isolate.run(() {
       final lib = _Lib();
       return using((arena) => lib.takeString(lib.photoThumb(path.toNativeUtf8(allocator: arena), size)));
+    });
+
+/// Merge photos into one 16-bit PNG at [out]: HDR (bracketed exposures) or a panorama.
+Future<void> engineMerge({required bool panorama, required List<String> paths, required String out}) => Isolate.run(() {
+      final lib = _Lib();
+      using((arena) {
+        final rc = lib.merge(panorama ? 1 : 0, jsonEncode(paths).toNativeUtf8(allocator: arena), out.toNativeUtf8(allocator: arena));
+        if (rc != 0) throw EngineException(lib.error());
+      });
     });
 
 /// Photo organizer: group measured photos into bursts and pick the best frames.

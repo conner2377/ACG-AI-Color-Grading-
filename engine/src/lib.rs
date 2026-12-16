@@ -16,6 +16,7 @@ pub mod lut;
 pub mod mask;
 pub mod matching;
 pub mod lensblur;
+pub mod merge;
 pub mod ml;
 pub mod spots;
 pub mod upright;
