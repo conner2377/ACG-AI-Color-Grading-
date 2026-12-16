@@ -83,6 +83,7 @@ class _Lib {
   late final warmup = _l.lookupFunction<Int32 Function(Uint32), int Function(int)>('acg_ml_warmup');
   late final photoThumb = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Uint32), Pointer<Utf8> Function(Pointer<Utf8>, int)>('acg_photo_thumb_b64');
   late final autoUpright = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>)>('acg_auto_upright');
+  late final findSpots = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Float), Pointer<Utf8> Function(Pointer<Void>, double)>('acg_find_spots');
   late final lastError = _l.lookupFunction<_StrN, _StrN>('acg_last_error');
   late final stringFree = _l.lookupFunction<_FreeN, _FreeD>('acg_string_free');
 
@@ -246,6 +247,10 @@ class EngineSession {
           if (rc != 0) throw EngineException(lib.error());
         }));
   }
+
+  /// Dust / blemish spots: [{u, v, r, du, dv}] in photo coords, with a heal source offset.
+  Future<List<Map<String, dynamic>>> findSpots(double strength) =>
+      _run((lib, a) => (jsonDecode(lib.takeString(lib.findSpots(Pointer.fromAddress(a), strength))) as List).cast<Map<String, dynamic>>());
 
   /// Straighten angle and vertical perspective that make lines straight: {angle, vertical}.
   Future<Map<String, dynamic>> autoUpright(Map<String, dynamic> recipe) {

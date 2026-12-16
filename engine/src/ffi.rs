@@ -66,7 +66,7 @@ fn parse_recipe(json: *const c_char) -> Result<Recipe, String> {
 fn erase_keys(r: &Recipe) -> Vec<(String, &crate::erase::EraseLayer)> {
     let visible: Vec<&crate::erase::EraseLayer> = r.erase.iter().filter(|e| !e.hidden).collect();
     (0..visible.len())
-        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| (&e.strokes, e.object)).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
+        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| (&e.strokes, e.object, e.source, e.heal)).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
         .collect()
 }
 
@@ -178,7 +178,8 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
             Some(b) => Some((b, object_selection(&s.preview, &b).map_err(|e| format!("AI 지우기: {e:#}"))?)),
             None => None,
         };
-        let patch = crate::erase::compute(src, &layer.strokes, object.as_ref().map(|(b, g)| (b, g)), &|img, m| crate::ml::inpaint(img, m))
+        let source = layer.source.map(|o| (o, layer.heal));
+        let patch = crate::erase::compute_with(src, &layer.strokes, object.as_ref().map(|(b, g)| (b, g)), source, &|img, m| crate::ml::inpaint(img, m))
             .map_err(|e| format!("AI 지우기: {e:#}"))?;
         if let Some(p) = &patch {
             p.composite(src, (s.full.width, s.full.height));
@@ -436,6 +437,15 @@ pub unsafe extern "C" fn acg_photo_thumb_b64(path: *const c_char, size: u32) -> 
         return std::ptr::null_mut();
     }
     out_string(base64(&buf))
+}
+
+/// Dust / blemish spots on the original photo: JSON [{u, v, r, du, dv}] (see spots::Spot).
+/// # Safety
+/// `s` live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_find_spots(s: *const Session, strength: f32) -> *mut c_char {
+    let s = &*s;
+    out_string(serde_json::to_string(&crate::spots::find(&s.full, strength, 60)).unwrap_or_else(|_| "[]".into()))
 }
 
 /// Auto upright for the photo as turned/flipped by `recipe_json`: {"angle", "vertical"}.

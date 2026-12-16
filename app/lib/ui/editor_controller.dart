@@ -657,9 +657,75 @@ class EditorController extends ChangeNotifier {
     editMask((m) => ((m['components'] as List)[ci]['strokes'] as List).add(stroke), commit: true);
   }
 
-  /// Erase mode: false = erase exactly what is brushed, true = the AI finds the object
-  /// the brush points at, shows it, and the user decides (like a phone gallery's AI erase).
-  bool eraseFindObject = true;
+  /// Erase tab mode: 'object' = the AI finds the brushed object and asks (like a phone
+  /// gallery's AI erase), 'brush' = erase exactly what is brushed, 'heal' = copy from a
+  /// nearby spot and match its light and color, 'clone' = exact copy from a nearby spot.
+  String eraseMode = 'object';
+  bool get eraseFindObject => eraseMode == 'object';
+
+  /// Erase layer whose heal / clone source is shown and can be dragged.
+  int? selectedErase;
+
+  /// Heal / clone: paint the spot; the source starts next to it (drag it on the photo to move).
+  void addRetouch(List<List<double>> points, {required bool heal}) {
+    final s = session;
+    if (points.isEmpty || s == null) return;
+    var x0 = 1.0, x1 = 0.0;
+    for (final p in points) {
+      x0 = math.min(x0, p[0]);
+      x1 = math.max(x1, p[0]);
+    }
+    final l = math.max(s.width, s.height).toDouble();
+    final gap = (x1 - x0) + brushSize * 3 * l / s.width;
+    final du = x1 + gap <= 1 ? gap : -gap;
+    final layer = {
+      'id': DateTime.now().microsecondsSinceEpoch.toString(),
+      'strokes': [
+        {'points': points, 'radius': brushSize, 'feather': 0.35, 'flow': 1.0}
+      ],
+      'source': [du, 0.0],
+      'heal': heal,
+    };
+    selectedErase = eraseLayers.length;
+    editGeometry((r) => r['erase'] = [...eraseLayers.map(cloneRecipe), layer], commit: true);
+  }
+
+  /// Find dust and blemishes on smooth areas and heal them all (each one can be removed).
+  Future<void> healSpots() async {
+    final s = session;
+    if (s == null) return;
+    final spots = await withBusy('먼지·잡티를 찾는 중…', () => s.findSpots(0.5));
+    if (spots == null) return;
+    if (spots.isEmpty) {
+      error = '눈에 띄는 먼지나 잡티를 찾지 못했어요';
+      notifyListeners();
+      return;
+    }
+    final now = DateTime.now().microsecondsSinceEpoch;
+    final added = [
+      for (var i = 0; i < spots.length; i++)
+        {
+          'id': '${now}_$i',
+          'strokes': [
+            {
+              'points': [
+                [spots[i]['u'], spots[i]['v']]
+              ],
+              'radius': spots[i]['r'],
+              'feather': 0.35,
+              'flow': 1.0,
+            }
+          ],
+          'source': [spots[i]['du'], spots[i]['dv']],
+          'heal': true,
+          'spot': true,
+        }
+    ];
+    editGeometry((r) => r['erase'] = [...eraseLayers.map(cloneRecipe), ...added], commit: true);
+  }
+
+  /// Move the heal / clone source of erase layer [i] (offset in photo coords).
+  void setEraseSource(int i, List<double> offset) => editErase(i, (l) => l['source'] = offset);
 
   /// The object the AI found, waiting for the user's yes: its box and the strokes.
   ({List<double> box, List<List<double>> points})? erasePending;
@@ -729,6 +795,8 @@ class EditorController extends ChangeNotifier {
     final list = [...eraseLayers.map(cloneRecipe)];
     if (f == null) {
       list.removeAt(i);
+      if (selectedErase == i) selectedErase = null;
+      if (selectedErase != null && selectedErase! > i) selectedErase = selectedErase! - 1;
     } else {
       f(list[i]);
     }

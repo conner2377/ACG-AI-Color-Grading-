@@ -480,10 +480,22 @@ class ErasePanel extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
         child: Row(children: [
-          Expanded(child: PillButton(label: '물건 찾아 지우기', icon: Icons.auto_awesome_outlined, selected: c.eraseFindObject, onTap: () { c.eraseFindObject = true; c.touch(); })),
+          Expanded(child: PillButton(label: '물건 찾아 지우기', icon: Icons.auto_awesome_outlined, selected: c.eraseMode == 'object', onTap: () { c.eraseMode = 'object'; c.touch(); })),
           const SizedBox(width: 8),
-          Expanded(child: PillButton(label: '칠한 곳 바로', icon: Icons.brush_outlined, selected: !c.eraseFindObject, onTap: () { c.eraseFindObject = false; c.touch(); })),
+          Expanded(child: PillButton(label: '칠한 곳 바로', icon: Icons.brush_outlined, selected: c.eraseMode == 'brush', onTap: () { c.eraseMode = 'brush'; c.touch(); })),
         ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: Row(children: [
+          Expanded(child: PillButton(label: '복구 브러시', icon: Icons.healing_outlined, selected: c.eraseMode == 'heal', onTap: () { c.eraseMode = 'heal'; c.touch(); })),
+          const SizedBox(width: 8),
+          Expanded(child: PillButton(label: '복제 브러시', icon: Icons.content_copy_outlined, selected: c.eraseMode == 'clone', onTap: () { c.eraseMode = 'clone'; c.touch(); })),
+        ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+        child: OutlinedButton.icon(onPressed: c.healSpots, icon: const Icon(Icons.blur_on, size: 16), label: oneLine('먼지·잡티 자동으로 찾아 지우기')),
       ),
       if (c.erasePending != null)
         Container(
@@ -505,24 +517,40 @@ class ErasePanel extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
         child: Text(
-            !ready
-                ? '모델을 받으면 바로 쓸 수 있어요.'
-                : c.eraseFindObject
-                    ? '지우고 싶은 물건 위를 슥 칠하면 AI가 그 물건 전체를 찾아 보여줘요. 맞으면 "지우기"를 눌러요.'
-                    : '지우고 싶은 곳을 넉넉하게 칠하고 손을 떼면 바로 지워져요.',
+            c.eraseMode == 'heal'
+                ? '고칠 곳을 칠하면 옆의 깨끗한 곳을 가져와 밝기·색을 맞춰 덮어요. 점선 원을 끌어 가져올 곳을 바꿀 수 있어요. (AI 모델 없이 돼요)'
+                : c.eraseMode == 'clone'
+                    ? '칠한 곳에 옆 부분을 그대로 복사해요. 점선 원을 끌어 가져올 곳을 바꿀 수 있어요. (AI 모델 없이 돼요)'
+                    : !ready
+                        ? '모델을 받으면 바로 쓸 수 있어요.'
+                        : c.eraseFindObject
+                            ? '지우고 싶은 물건 위를 슥 칠하면 AI가 그 물건 전체를 찾아 보여줘요. 맞으면 "지우기"를 눌러요.'
+                            : '지우고 싶은 곳을 넉넉하게 칠하고 손을 떼면 바로 지워져요.',
             style: const TextStyle(color: textDim, fontSize: 12)),
       ),
       if (layers.isNotEmpty) ...[
         PanelLabel('지운 곳 ${layers.length}개'),
         for (var i = 0; i < layers.length; i++)
-          Container(
+          GestureDetector(
+            onTap: () {
+              c.selectedErase = c.selectedErase == i ? null : i;
+              c.touch();
+            },
+            child: Container(
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.selectedErase == i ? accent : Colors.transparent)),
             padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
             child: Row(children: [
-              const Icon(Icons.healing_outlined, size: 18, color: accent),
+              Icon(layers[i]['source'] == null ? Icons.auto_fix_high_outlined : layers[i]['heal'] == true ? Icons.healing_outlined : Icons.content_copy_outlined,
+                  size: 18, color: accent),
               const SizedBox(width: 10),
-              Expanded(child: Text('지우기 ${i + 1}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+              Expanded(
+                  child: Text(
+                      '${layers[i]['spot'] == true ? '먼지·잡티' : layers[i]['source'] == null ? '지우기' : layers[i]['heal'] == true ? '복구' : '복제'} ${i + 1}',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
               IconButton(
                 tooltip: layers[i]['hidden'] == true ? '다시 적용' : '잠깐 끄기',
                 icon: Icon(layers[i]['hidden'] == true ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: textDim),
@@ -530,7 +558,7 @@ class ErasePanel extends StatelessWidget {
               ),
               IconButton(tooltip: '삭제', icon: const Icon(Icons.delete_outline, size: 18, color: textDim), onPressed: () => c.editErase(i, null)),
             ]),
-          ),
+          )),
       ],
     ]);
   }
@@ -557,6 +585,57 @@ class _MaskCanvasState extends State<MaskCanvas> {
   GeoMap get _geo => GeoMap(c.recipe, (c.session?.width ?? 1).toDouble(), (c.session?.height ?? 1).toDouble());
 
   bool get _painting => widget.erase || c.currentComp?['type'] == 'brush';
+  /// While dragging the heal / clone source: how far it moved on screen.
+  Offset? _sourceDrag;
+
+  /// The selected heal / clone layer: (its strokes' center + offset, on screen; radius).
+  (Offset, double, int, List<double>)? _sourceInfo(Rect rect) {
+    final i = c.selectedErase;
+    final layers = c.eraseLayers;
+    if (!widget.erase || i == null || i >= layers.length) return null;
+    final l = layers[i];
+    final off = l['source'];
+    if (off is! List || l['hidden'] == true) return null;
+    final strokes = (l['strokes'] as List).cast<Map>();
+    var sx = 0.0, sy = 0.0, n = 0, r = 0.0;
+    for (final st in strokes) {
+      r = math.max(r, (st['radius'] as num).toDouble());
+      for (final p in (st['points'] as List)) {
+        sx += (p[0] as num).toDouble();
+        sy += (p[1] as num).toDouble();
+        n++;
+      }
+    }
+    if (n == 0) return null;
+    final g = _geo;
+    final o = [(off[0] as num).toDouble(), (off[1] as num).toDouble()];
+    final f = g.toFramed(Offset(sx / n + o[0], sy / n + o[1]));
+    final screen = Offset(rect.left + f.dx * rect.width, rect.top + f.dy * rect.height) + (_sourceDrag ?? Offset.zero);
+    return (screen, r * g.longSideInFramedWidths * rect.width, i, o);
+  }
+
+  (Offset, double)? _source(Rect rect) {
+    final s = _sourceInfo(rect);
+    return s == null ? null : (s.$1, s.$2);
+  }
+
+  void _dropSource(Rect rect) {
+    final info = _sourceInfo(rect);
+    final moved = _sourceDrag;
+    _sourceDrag = null;
+    if (info == null || moved == null || moved.distance < 1) {
+      setState(() {});
+      return;
+    }
+    // Screen delta -> photo-coordinate delta, through the framing.
+    final g = _geo;
+    final before = info.$1 - moved;
+    Offset toSrc(Offset p) => g.toSource(Offset((p.dx - rect.left) / rect.width, (p.dy - rect.top) / rect.height));
+    final d = toSrc(info.$1) - toSrc(before);
+    c.setEraseSource(info.$3, [info.$4[0] + d.dx, info.$4[1] + d.dy]);
+    setState(() {});
+  }
+
   bool get _boxing => !widget.erase && c.currentComp?['type'] == 'object';
   bool get _picking => !widget.erase && c.currentComp?['type'] == 'color';
 
@@ -662,6 +741,12 @@ class _MaskCanvasState extends State<MaskCanvas> {
           onPanStart: (d) {
             final p = d.localPosition;
             _handle = null;
+            final src = _source(rect);
+            if (src != null && (src.$1 - p).distance < math.max(18, src.$2)) {
+              _sourceDrag = Offset.zero;
+              setState(() {});
+              return;
+            }
             for (final e in handles.entries) {
               final hp = Offset(rect.left + e.value.dx * rect.width, rect.top + e.value.dy * rect.height);
               if ((hp - p).distance < 18) _handle = e.key;
@@ -672,6 +757,10 @@ class _MaskCanvasState extends State<MaskCanvas> {
           },
           onPanUpdate: (d) {
             final p = d.localPosition;
+            if (_sourceDrag != null) {
+              setState(() => _sourceDrag = _sourceDrag! + d.delta);
+              return;
+            }
             if (_handle != null) {
               _drag(_handle!, toN(p));
             } else if (_boxStart != null) {
@@ -684,6 +773,10 @@ class _MaskCanvasState extends State<MaskCanvas> {
             setState(() => _hover = p);
           },
           onPanEnd: (_) {
+            if (_sourceDrag != null) {
+              _dropSource(rect);
+              return;
+            }
             if (_handle != null) {
               c.commitHistory();
             } else if (_boxStart != null) {
@@ -701,7 +794,9 @@ class _MaskCanvasState extends State<MaskCanvas> {
               final g = _geo;
               final pts = [for (final s in _stroke) g.toSource(s)].map((o) => [o.dx, o.dy]).toList();
               if (widget.erase) {
-                if (c.models['erase'] == true && c.eraseFindObject && c.models['subject'] == true) {
+                if (c.eraseMode == 'heal' || c.eraseMode == 'clone') {
+                  c.addRetouch(pts, heal: c.eraseMode == 'heal');
+                } else if (c.models['erase'] == true && c.eraseFindObject && c.models['subject'] == true) {
                   c.proposeEraseObject(pts);
                 } else if (c.models['erase'] == true) {
                   c.addErase(pts);
@@ -727,6 +822,7 @@ class _MaskCanvasState extends State<MaskCanvas> {
               brushPx: brushPx,
               hover: _painting ? _hover : null,
               erase: widget.erase,
+              source: _source(rect),
             ),
           ),
         ),
@@ -746,7 +842,9 @@ class _MaskPainter extends CustomPainter {
     required this.brushPx,
     required this.hover,
     required this.erase,
+    this.source,
   });
+  final (Offset, double)? source;
   final Rect rect;
   final ui.Image? overlay;
   final Map<String, Offset> handles;
@@ -786,6 +884,15 @@ class _MaskPainter extends CustomPainter {
     final h = hover;
     if (h != null) {
       canvas.drawCircle(h, brushPx, Paint()..style = PaintingStyle.stroke..color = Colors.white70..strokeWidth = 1.2);
+    }
+    final src = source;
+    if (src != null) {
+      // Heal / clone source: dashed circle.
+      final dash = Paint()..style = PaintingStyle.stroke..color = Colors.white..strokeWidth = 1.5;
+      for (var a = 0.0; a < math.pi * 2; a += math.pi / 8) {
+        canvas.drawArc(Rect.fromCircle(center: src.$1, radius: src.$2), a, math.pi / 14, false, dash);
+      }
+      canvas.drawCircle(src.$1, 3, Paint()..color = Colors.white);
     }
     if (linear && handles.length == 2) {
       final a = _p(handles['p0']!), b = _p(handles['p1']!);

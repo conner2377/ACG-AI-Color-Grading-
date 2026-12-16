@@ -25,6 +25,13 @@ pub struct EraseLayer {
     /// thing inside this box (normalized photo coords) is what gets erased.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object: Option<[f32; 4]>,
+    /// Clone / heal brush: copy from this offset (normalized photo coords, added to the
+    /// painted point) instead of the AI fill. `heal` also matches color and light to the
+    /// surroundings (Lightroom's Heal); without it the copy is exact (Clone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub heal: bool,
 }
 
 /// A filled area at full resolution (linear light) with its soft coverage.
@@ -89,6 +96,17 @@ pub fn compute(
     object: Option<(&[f32; 4], &Gray)>,
     inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>,
 ) -> anyhow::Result<Option<Patch>> {
+    compute_with(full, strokes, object, None, inpaint)
+}
+
+/// [`compute`] with an optional clone source: (offset in normalized photo coords, heal).
+pub fn compute_with(
+    full: &Image,
+    strokes: &[Stroke],
+    object: Option<(&[f32; 4], &Gray)>,
+    source: Option<([f32; 2], bool)>,
+    inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>,
+) -> anyhow::Result<Option<Patch>> {
     let (fw, fh) = (full.width, full.height);
     let l = fw.max(fh) as f32;
     let aspect = (fw as f32 / l, fh as f32 / l);
@@ -149,7 +167,33 @@ pub fn compute(
     let hard: Vec<f32> = grown.iter().map(|&v| if v > 1e-4 { 1.0 } else { 0.0 }).collect();
 
     let orig: Vec<Rgb> = (0..cw * ch).map(|i| full.data[(cy0 + i / cw) * fw + cx0 + i % cw].map(|v| linear_to_srgb(v.min(1.0)))).collect();
-    let crop = Image { width: cw, height: ch, data: orig.clone() };
+    let mut fill = if let Some((off, _)) = source {
+        // Copy from the source spot (clamped to the photo).
+        let (ox, oy) = ((off[0] * fw as f32).round() as isize, (off[1] * fh as f32).round() as isize);
+        (0..cw * ch)
+            .map(|i| {
+                let sx = (cx0 as isize + (i % cw) as isize + ox).clamp(0, fw as isize - 1) as usize;
+                let sy = (cy0 as isize + (i / cw) as isize + oy).clamp(0, fh as isize - 1) as usize;
+                full.data[sy * fw + sx].map(|v| linear_to_srgb(v.min(1.0)))
+            })
+            .collect()
+    } else {
+        ai_fill(&orig, &hard, cw, ch, inpaint)?
+    };
+    let heal = source.is_none_or(|(_, h)| h);
+    let rad = (side / 6).clamp(4, 200);
+    let keep: Vec<f32> = hard.iter().map(|&v| 1.0 - v).collect();
+    if heal {
+        seam_match(&orig, &mut fill, &hard, &keep, cw, ch, rad);
+    }
+    if source.is_none() {
+        grain_match(&orig, &mut fill, &hard, cw, ch, cx0, cy0);
+    }
+    finish_patch(full, &soft, &fill, (bx0, by0, bw), (x0, y0, x1, y1), (cx0, cy0, cw, ch))
+}
+
+fn ai_fill(orig: &[Rgb], hard: &[f32], cw: usize, ch: usize, inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>) -> anyhow::Result<Vec<Rgb>> {
+    let crop = Image { width: cw, height: ch, data: orig.to_vec() };
     let scale = (S as f32 / cw.max(ch) as f32).min(1.0);
     let small = if scale < 1.0 { crop.downscale(S) } else { crop.clone() };
     let (rw, rh) = (small.width, small.height);
@@ -157,7 +201,7 @@ pub fn compute(
         let m = Image { width: cw, height: ch, data: hard.iter().map(|&v| [v, v, v]).collect() }.downscale(S);
         m.data.iter().map(|p| if p[0] > 0.0 { 1.0 } else { 0.0 }).collect()
     } else {
-        hard.clone()
+        hard.to_vec()
     };
     // Pad to 512² by repeating the edge.
     let mut inp = vec![[0.0f32; 3]; S * S];
@@ -176,12 +220,12 @@ pub fn compute(
     }
     let out = inpaint(&inp, &msk)?;
     let filled = Image { width: rw, height: rh, data: (0..rw * rh).map(|i| out[(i / rw) * S + i % rw]).collect() };
-    let mut fill = if scale < 1.0 { crate::ml::resize(&filled, cw, ch).data } else { filled.data };
+    Ok(if scale < 1.0 { crate::ml::resize(&filled, cw, ch).data } else { filled.data })
+}
 
-    // Seam match: carry the low-frequency difference from just outside the hole inside.
-    let rad = (side / 6).clamp(4, 200);
-    let keep: Vec<f32> = hard.iter().map(|&v| 1.0 - v).collect();
-    let wsum = blur(&keep, cw, ch, rad);
+/// Seam match: carry the low-frequency difference from just outside the hole inside.
+fn seam_match(orig: &[Rgb], fill: &mut [Rgb], hard: &[f32], keep: &[f32], cw: usize, ch: usize, rad: usize) {
+    let wsum = blur(keep, cw, ch, rad);
     for k in 0..3 {
         let diff: Vec<f32> = (0..cw * ch).map(|i| (orig[i][k] - fill[i][k]) * keep[i]).collect();
         let d = blur(&diff, cw, ch, rad);
@@ -191,7 +235,10 @@ pub fn compute(
             }
         }
     }
-    // Grain match: put back the fine noise of the surroundings that the fill lacks.
+}
+
+/// Grain match: put back the fine noise of the surroundings that the fill lacks.
+fn grain_match(orig: &[Rgb], fill: &mut [Rgb], hard: &[f32], cw: usize, ch: usize, cx0: usize, cy0: usize) {
     let hp = |px: &[Rgb]| -> Vec<f32> {
         let lum: Vec<f32> = px.iter().map(|&c| luma(c)).collect();
         let b = blur(&lum, cw, ch, 1);
@@ -207,8 +254,8 @@ pub fn compute(
         a.select_nth_unstable_by(k, f32::total_cmp);
         a[k] * 1.4826
     };
-    let ring = std_of(&hp(&orig), &|i| hard[i] == 0.0);
-    let inner = std_of(&hp(&fill), &|i| hard[i] > 0.0);
+    let ring = std_of(&hp(orig), &|i| hard[i] == 0.0);
+    let inner = std_of(&hp(fill), &|i| hard[i] > 0.0);
     let extra = (ring * ring - inner * inner).max(0.0).sqrt();
     if extra > 1e-4 {
         for (i, p) in fill.iter_mut().enumerate() {
@@ -222,7 +269,18 @@ pub fn compute(
         }
     }
 
-    // Patch over the painted box, alpha = soft brush coverage.
+}
+
+/// Patch over the painted box, alpha = soft brush coverage.
+fn finish_patch(
+    full: &Image,
+    soft: &[f32],
+    fill: &[Rgb],
+    (bx0, by0, bw): (usize, usize, usize),
+    (x0, y0, x1, y1): (usize, usize, usize, usize),
+    (cx0, cy0, cw, ch): (usize, usize, usize, usize),
+) -> anyhow::Result<Option<Patch>> {
+    let fw = full.width;
     let (pw, ph) = (x1 - x0, y1 - y0);
     let mut rgb = Vec::with_capacity(pw * ph);
     let mut alpha = Vec::with_capacity(pw * ph);
@@ -281,5 +339,26 @@ mod tests {
         let mut small = img.downscale(200);
         p.composite(&mut small, (w, h));
         assert!(small.data[75 * 200 + 100][0] < 0.4);
+    }
+
+    #[test]
+    fn clone_copies_exactly_and_heal_matches_light() {
+        // Left half bright 0.8 with a dark dot, right half 0.4.
+        let (w, h) = (200, 100);
+        let mut img = Image::new(w, h);
+        for (i, p) in img.data.iter_mut().enumerate() {
+            *p = [if i % w < 100 { 0.8 } else { 0.4 }; 3];
+        }
+        img.data[50 * w + 50] = [0.0; 3];
+        let dot = vec![Stroke { points: vec![[0.25, 0.5]], radius: 0.03, feather: 0.2, erase: false, flow: 1.0 }];
+        let none = |_: &[Rgb], _: &[f32]| -> anyhow::Result<Vec<Rgb>> { panic!("no AI fill for clone") };
+        // Clone from the right half: exact copy of 0.4.
+        let p = compute_with(&img, &dot, None, Some(([0.5, 0.0], false)), &none).unwrap().unwrap();
+        let c = p.rgb[(50 - p.y) * p.w + (50 - p.x)][0];
+        assert!((c - 0.4).abs() < 1e-3, "clone {c}");
+        // Heal from the right half: the dot takes the surrounding 0.8 brightness.
+        let p = compute_with(&img, &dot, None, Some(([0.5, 0.0], true)), &none).unwrap().unwrap();
+        let c = p.rgb[(50 - p.y) * p.w + (50 - p.x)][0];
+        assert!((c - 0.8).abs() < 0.08, "heal {c}");
     }
 }
