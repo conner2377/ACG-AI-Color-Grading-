@@ -551,6 +551,15 @@ class ErasePanel extends StatelessWidget {
                   child: Text(
                       '${layers[i]['spot'] == true ? '먼지·잡티' : layers[i]['source'] == null ? '지우기' : layers[i]['heal'] == true ? '복구' : '복제'} ${i + 1}',
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+              if (layers[i]['source'] == null)
+                IconButton(
+                  tooltip: '다른 결과 보기 (${((layers[i]['variant'] as num?)?.toInt() ?? 0) + 1}/3)',
+                  icon: const Icon(Icons.autorenew, size: 18, color: textDim),
+                  onPressed: () {
+                    c.busyUntilRender('AI가 다르게 채워 보는 중…');
+                    c.editErase(i, (l) => l['variant'] = (((l['variant'] as num?)?.toInt() ?? 0) + 1) % 3);
+                  },
+                ),
               IconButton(
                 tooltip: layers[i]['hidden'] == true ? '다시 적용' : '잠깐 끄기',
                 icon: Icon(layers[i]['hidden'] == true ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: textDim),

@@ -32,6 +32,14 @@ pub struct EraseLayer {
     pub source: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub heal: bool,
+    /// "Show another result" for the AI fill (0..=2): other context size and a mirrored
+    /// pass give the model a different take, like a generative tool's variations.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub variant: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 /// A filled area at full resolution (linear light) with its soft coverage.
@@ -96,7 +104,7 @@ pub fn compute(
     object: Option<(&[f32; 4], &Gray)>,
     inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>,
 ) -> anyhow::Result<Option<Patch>> {
-    compute_with(full, strokes, object, None, inpaint)
+    compute_with(full, strokes, object, None, 0, inpaint)
 }
 
 /// [`compute`] with an optional clone source: (offset in normalized photo coords, heal).
@@ -105,8 +113,14 @@ pub fn compute_with(
     strokes: &[Stroke],
     object: Option<(&[f32; 4], &Gray)>,
     source: Option<([f32; 2], bool)>,
+    variant: u8,
     inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>,
 ) -> anyhow::Result<Option<Patch>> {
+    let (ctx, grow, mirror) = match variant % 3 {
+        1 => (2.8, 2, true),
+        2 => (1.35, 1, true),
+        _ => (1.8, 1, false),
+    };
     let (fw, fh) = (full.width, full.height);
     let l = fw.max(fh) as f32;
     let aspect = (fw as f32 / l, fh as f32 / l);
@@ -148,9 +162,9 @@ pub fn compute_with(
         return Ok(None);
     }
     // Context crop around it: at least 512² (native resolution when the area is small).
-    let dil = ((l / 600.0) as usize).max(3);
+    let dil = ((l / 600.0) as usize).max(3) * grow;
     let side = (x1 - x0).max(y1 - y0) + 2 * dil;
-    let c = ((side as f32 * 1.8) as usize).max(S);
+    let c = ((side as f32 * ctx) as usize).max(S);
     let (cw, ch) = (c.min(fw), c.min(fh));
     let cx0 = ((x0 + x1) / 2).saturating_sub(cw / 2).min(fw - cw);
     let cy0 = ((y0 + y1) / 2).saturating_sub(ch / 2).min(fh - ch);
@@ -178,7 +192,7 @@ pub fn compute_with(
             })
             .collect()
     } else {
-        ai_fill(&orig, &hard, cw, ch, inpaint)?
+        ai_fill(&orig, &hard, cw, ch, mirror, inpaint)?
     };
     let heal = source.is_none_or(|(_, h)| h);
     let rad = (side / 6).clamp(4, 200);
@@ -192,7 +206,20 @@ pub fn compute_with(
     finish_patch(full, &soft, &fill, (bx0, by0, bw), (x0, y0, x1, y1), (cx0, cy0, cw, ch))
 }
 
-fn ai_fill(orig: &[Rgb], hard: &[f32], cw: usize, ch: usize, inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>) -> anyhow::Result<Vec<Rgb>> {
+fn ai_fill(
+    orig: &[Rgb],
+    hard: &[f32],
+    cw: usize,
+    ch: usize,
+    mirror: bool,
+    inpaint: &dyn Fn(&[Rgb], &[f32]) -> anyhow::Result<Vec<Rgb>>,
+) -> anyhow::Result<Vec<Rgb>> {
+    if mirror {
+        // Fill the mirrored crop, then mirror the result back.
+        let flip = |v: &[Rgb]| -> Vec<Rgb> { (0..cw * ch).map(|i| v[(i / cw) * cw + cw - 1 - i % cw]).collect() };
+        let fh: Vec<f32> = (0..cw * ch).map(|i| hard[(i / cw) * cw + cw - 1 - i % cw]).collect();
+        return Ok(flip(&ai_fill(&flip(orig), &fh, cw, ch, false, inpaint)?));
+    }
     let crop = Image { width: cw, height: ch, data: orig.to_vec() };
     let scale = (S as f32 / cw.max(ch) as f32).min(1.0);
     let small = if scale < 1.0 { crop.downscale(S) } else { crop.clone() };
@@ -363,11 +390,11 @@ mod tests {
         let dot = vec![Stroke { points: vec![[0.25, 0.5]], radius: 0.03, feather: 0.2, erase: false, flow: 1.0 }];
         let none = |_: &[Rgb], _: &[f32]| -> anyhow::Result<Vec<Rgb>> { panic!("no AI fill for clone") };
         // Clone from the right half: exact copy of 0.4.
-        let p = compute_with(&img, &dot, None, Some(([0.5, 0.0], false)), &none).unwrap().unwrap();
+        let p = compute_with(&img, &dot, None, Some(([0.5, 0.0], false)), 0, &none).unwrap().unwrap();
         let c = p.rgb[(50 - p.y) * p.w + (50 - p.x)][0];
         assert!((c - 0.4).abs() < 1e-3, "clone {c}");
         // Heal from the right half: the dot takes the surrounding 0.8 brightness.
-        let p = compute_with(&img, &dot, None, Some(([0.5, 0.0], true)), &none).unwrap().unwrap();
+        let p = compute_with(&img, &dot, None, Some(([0.5, 0.0], true)), 0, &none).unwrap().unwrap();
         let c = p.rgb[(50 - p.y) * p.w + (50 - p.x)][0];
         assert!((c - 0.8).abs() < 0.08, "heal {c}");
     }

@@ -66,7 +66,7 @@ fn parse_recipe(json: *const c_char) -> Result<Recipe, String> {
 fn erase_keys(r: &Recipe) -> Vec<(String, &crate::erase::EraseLayer)> {
     let visible: Vec<&crate::erase::EraseLayer> = r.erase.iter().filter(|e| !e.hidden).collect();
     (0..visible.len())
-        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| (&e.strokes, e.object, e.source, e.heal)).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
+        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| (&e.strokes, e.object, e.source, e.heal, e.variant)).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
         .collect()
 }
 
@@ -179,7 +179,7 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
             None => None,
         };
         let source = layer.source.map(|o| (o, layer.heal));
-        let patch = crate::erase::compute_with(src, &layer.strokes, object.as_ref().map(|(b, g)| (b, g)), source, &|img, m| crate::ml::inpaint(img, m))
+        let patch = crate::erase::compute_with(src, &layer.strokes, object.as_ref().map(|(b, g)| (b, g)), source, layer.variant, &|img, m| crate::ml::inpaint(img, m))
             .map_err(|e| format!("AI 지우기: {e:#}"))?;
         if let Some(p) = &patch {
             p.composite(src, (s.full.width, s.full.height));
@@ -476,7 +476,12 @@ pub unsafe extern "C" fn acg_merge(kind: u32, paths_json: *const c_char, out_pat
         let paths: Vec<String> = serde_json::from_str(paths)?;
         anyhow::ensure!(paths.len() <= 12, "한 번에 12장까지 합칠 수 있어요");
         let frames = paths.iter().map(|p| io::load(std::path::Path::new(p))).collect::<anyhow::Result<Vec<_>>>()?;
-        let mut img = if kind == 0 { crate::merge::hdr(&frames)? } else { crate::merge::panorama(&frames)? };
+        let focal35 = (|| {
+            let f = std::fs::File::open(&paths[0]).ok()?;
+            let ex = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(f)).ok()?;
+            ex.get_field(exif::Tag::FocalLengthIn35mmFilm, exif::In::PRIMARY)?.value.get_uint(0).map(|v| v as f32)
+        })();
+        let mut img = if kind == 0 { crate::merge::hdr(&frames)? } else { crate::merge::panorama(&frames, focal35)? };
         // Fit the brightest highlights (99.9th percentile) under white: 16 bits keep the shadows.
         let mut l: Vec<f32> = img.data.iter().step_by(13).map(|c| c[0].max(c[1]).max(c[2])).collect();
         let k = (l.len() * 999 / 1000).min(l.len() - 1);

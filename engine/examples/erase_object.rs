@@ -13,11 +13,13 @@ fn main() -> anyhow::Result<()> {
     let mut crop = photo_grade_engine::pipeline::Image::new(x1 - x0, y1 - y0);
     for y in y0..y1 { for x in x0..x1 { crop.data[(y - y0) * (x1 - x0) + x - x0] = prev.data[y * prev.width + x]; } }
     let g = ml::subject(&io::linear_to_display(&crop))?;
-    let t = std::time::Instant::now();
-    let p = erase::compute(&full, &[], Some((&b, &g)), &|i, m| ml::inpaint(i, m))?.unwrap();
-    println!("erase {:?} patch {}x{}", t.elapsed(), p.w, p.h);
-    let mut e = full.clone();
-    p.composite(&mut e, (full.width, full.height));
-    io::save(&io::linear_to_display(&e), out.join("erase_object.jpg"), io::Format::Jpeg(92))?;
+    for v in 0..3u8 {
+        let t = std::time::Instant::now();
+        let p = erase::compute_with(&full, &[], Some((&b, &g)), None, v, &|i, m| ml::inpaint(i, m))?.unwrap();
+        println!("erase variant {v}: {:?} patch {}x{}", t.elapsed(), p.w, p.h);
+        let mut e = full.clone();
+        p.composite(&mut e, (full.width, full.height));
+        io::save(&io::linear_to_display(&e), out.join(format!("erase_object{v}.jpg")), io::Format::Jpeg(92))?;
+    }
     Ok(())
 }

@@ -127,15 +127,44 @@ pub fn hdr(frames: &[Image]) -> Result<Image> {
             q[k]
         })
         .collect();
+    // Ghosts: where a frame disagrees with the reference (something moved), trust only the
+    // reference there. Judged where both are well exposed; spread a little so edges go too.
+    let usable = |c: Rgb| {
+        let v = c[0].max(c[1]).max(c[2]);
+        v > 0.01 && v < 0.9
+    };
+    let trust: Vec<Vec<f32>> = aligned
+        .iter()
+        .zip(&gains)
+        .enumerate()
+        .map(|(fi, (f, &g))| {
+            if fi == r {
+                return vec![1.0; w * h];
+            }
+            let ghost: Vec<f32> = (0..w * h)
+                .into_par_iter()
+                .map(|i| {
+                    let (a, b) = (f.data[i], aligned[r].data[i]);
+                    if !usable(a) || !usable(b) {
+                        return 0.0;
+                    }
+                    let d = ((luma(a) * g + 1e-3).ln() - (luma(b) + 1e-3).ln()).abs();
+                    smoothstep(0.25, 0.5, d)
+                })
+                .collect();
+            let spread = blur(&ghost, w, h, (w.max(h) / 300).max(2));
+            spread.into_iter().map(|v| 1.0 - smoothstep(0.08, 0.3, v)).collect()
+        })
+        .collect();
     let mut out = Image::new(w, h);
     out.data.par_iter_mut().enumerate().for_each(|(i, o)| {
         let (mut acc, mut wsum) = ([0.0f32; 3], 0.0f32);
         let mut fallback = (f32::MAX, [0.0f32; 3]);
-        for (f, &g) in aligned.iter().zip(&gains) {
+        for (fi, (f, &g)) in aligned.iter().zip(&gains).enumerate() {
             let c = f.data[i];
             let v = linear_to_srgb(c[0].max(c[1]).max(c[2]).clamp(0.0, 1.0));
             // Hat weight: trust mid-tones, not clipped highlights or noisy shadows.
-            let wt = (1.0 - (2.0 * v - 1.0).abs()).powi(2) * smoothstep(0.02, 0.1, v) * (1.0 - smoothstep(0.92, 0.985, v));
+            let wt = (1.0 - (2.0 * v - 1.0).abs()).powi(2) * smoothstep(0.02, 0.1, v) * (1.0 - smoothstep(0.92, 0.985, v)) * trust[fi][i];
             for k in 0..3 {
                 acc[k] += c[k] * g * wt;
             }
@@ -150,12 +179,12 @@ pub fn hdr(frames: &[Image]) -> Result<Image> {
     Ok(out)
 }
 
-/// Cylindrical projection (assumed ~65° horizontal view; a shortcut until EXIF focal length
-/// is read) so frames taken while turning line up by shifting.
-fn cylinder(img: &Image, horizontal: bool) -> Image {
+/// Cylindrical projection so frames taken while turning line up by shifting. `half` = half
+/// the view angle along the turning direction, in degrees.
+fn cylinder(img: &Image, horizontal: bool, half: f32) -> Image {
     let (w, h) = (img.width as f32, img.height as f32);
     let span = if horizontal { w } else { h };
-    let f = span * 0.5 / (32.5f32.to_radians()).tan();
+    let f = span * 0.5 / (half.to_radians()).tan();
     let mut out = Image::new(img.width, img.height);
     out.data.par_chunks_mut(img.width).enumerate().for_each(|(y, row)| {
         for (x, p) in row.iter_mut().enumerate() {
@@ -255,8 +284,17 @@ fn gradient(img: &Image) -> Vec<f32> {
     (0..w * h)
         .map(|i| {
             let (x, yy) = (i % w, i / w);
-            if y[i].is_nan() || x + 1 >= w || yy + 1 >= h {
+            if x < 3 || yy < 3 || x + 3 >= w || yy + 3 >= h {
                 return f32::NAN;
+            }
+            // Skip pixels near the empty border too: its blurred edge is the same in every
+            // projected frame and would pull the match to "no shift".
+            for dy in 0..=6 {
+                for dx in 0..=6 {
+                    if y[(yy + dy - 3) * w + x + dx - 3].is_nan() {
+                        return f32::NAN;
+                    }
+                }
             }
             (b[i + 1] - b[i]).abs() + (b[i + w] - b[i]).abs()
         })
@@ -265,7 +303,9 @@ fn gradient(img: &Image) -> Vec<f32> {
 
 /// Panorama of linear frames in shooting order. Frames are reduced to at most 3000 px on
 /// the long side (shortcut: memory/speed; full resolution would need tiled blending).
-pub fn panorama(frames: &[Image]) -> Result<Image> {
+///
+/// `focal35` = 35 mm-equivalent focal length from the photo's EXIF (None: assume ~28 mm).
+pub fn panorama(frames: &[Image], focal35: Option<f32>) -> Result<Image> {
     if frames.len() < 2 {
         bail!("사진을 2장 이상 골라 주세요");
     }
@@ -281,7 +321,11 @@ pub fn panorama(frames: &[Image]) -> Result<Image> {
     let s1 = small(&frames[1]);
     let (dx, dy) = pano_shift(&gradient(&s0), &gradient(&s1), s0.width, s0.height);
     let horizontal = dx.abs() >= dy.abs();
-    let warped: Vec<Image> = frames.par_iter().map(|f| cylinder(f, horizontal)).collect();
+    // Half view angle along the turning direction (36x24 mm frame, long side = 36 mm).
+    let f35 = focal35.filter(|f| (8.0..=600.0).contains(f)).unwrap_or(28.0);
+    let span_mm = 36.0 * (if horizontal { w } else { h }) as f32 / w.max(h) as f32;
+    let half = (span_mm * 0.5 / f35).atan().to_degrees();
+    let warped: Vec<Image> = frames.par_iter().map(|f| cylinder(f, horizontal, half)).collect();
     let mut pos = vec![(0i32, 0i32)];
     for i in 1..warped.len() {
         let (a, b) = (small(&warped[i - 1]), small(&warped[i]));
@@ -323,10 +367,10 @@ pub fn panorama(frames: &[Image]) -> Result<Image> {
     // Empty margins of the cylinder projection: the ends of the turning axis (atan squeeze)
     // and the bulge across it.
     let squeeze = |span: f32| {
-        let f = span * 0.5 / 32.5f32.to_radians().tan();
+        let f = span * 0.5 / half.to_radians().tan();
         (span * 0.5 - f * (span * 0.5 / f).atan()) as i32 + 2
     };
-    let bulge = |span: f32| (span * 0.5 * (1.0 - 32.5f32.to_radians().cos())) as i32 + 2;
+    let bulge = |span: f32| (span * 0.5 * (1.0 - half.to_radians().cos())) as i32 + 2;
     let (cy0, cy1, cx0, cx1) = if horizontal {
         let m = bulge(h as f32);
         let e = squeeze(w as f32);
@@ -341,10 +385,12 @@ pub fn panorama(frames: &[Image]) -> Result<Image> {
     }
     let (ow, oh) = ((cx1 - cx0) as usize, (cy1 - cy0) as usize);
     let mut out = Image::new(ow, oh);
-    out.data.par_chunks_mut(ow).enumerate().for_each(|(y, row)| {
+    let mut sharp_img = vec![[0.0f32; 3]; ow * oh];
+    out.data.par_chunks_mut(ow).zip(sharp_img.par_chunks_mut(ow)).enumerate().for_each(|(y, (row, srow))| {
         for (x, o) in row.iter_mut().enumerate() {
             let (gx, gy) = (x as i32 + cx0, y as i32 + cy0);
             let (mut acc, mut ws) = ([0.0f32; 3], 0.0f32);
+            let mut sharp = (-1.0f32, [0.0f32; 3]);
             for (i, f) in warped.iter().enumerate() {
                 let (lx, ly) = (gx - pos[i].0, gy - pos[i].1);
                 if lx < 0 || ly < 0 || lx >= w as i32 || ly >= h as i32 {
@@ -360,10 +406,26 @@ pub fn panorama(frames: &[Image]) -> Result<Image> {
                     acc[k] += c[k] * gain[i] * e;
                 }
                 ws += e;
+                if e > sharp.0 {
+                    sharp = (e, c.map(|v| v * gain[i]));
+                }
             }
+            // Store the blend and the most central frame side by side (split below).
             *o = if ws > 0.0 { acc.map(|a| a / ws) } else { [0.0; 3] };
+            srow[x] = sharp.1;
         }
     });
+    // Two-band blend: soft colors from the blend (no visible exposure seams), fine detail
+    // only from the most central frame (no doubled edges where frames disagree slightly).
+    let r = (oh.min(ow) / 40).max(2);
+    for k in 0..3 {
+        let soft: Vec<f32> = out.data.iter().map(|c| c[k]).collect();
+        let det: Vec<f32> = sharp_img.iter().map(|c| c[k]).collect();
+        let (soft_lo, det_lo) = (blur(&soft, ow, oh, r), blur(&det, ow, oh, r));
+        for i in 0..ow * oh {
+            out.data[i][k] = (soft_lo[i] + det[i] - det_lo[i]).max(0.0);
+        }
+    }
     Ok(out)
 }
 
@@ -404,7 +466,9 @@ mod tests {
         let mut img = Image::new(w, h);
         for (i, p) in img.data.iter_mut().enumerate() {
             let (x, y) = ((i % w) as f32, (i / w) as f32);
-            let v = 0.02 + 0.5 * (0.5 + 0.5 * (x * 0.07).sin() * (y * 0.05).cos()) + if x > w as f32 * 0.6 { 2.0 } else { 0.0 };
+            // Non-repeating texture so a shift has one right answer.
+            let t = (x * 0.07).sin() * (y * 0.05).cos() * 0.5 + (x * 0.013 + y * 0.021).sin() * 0.3 + (x * x * 0.0003 + y * 0.002 * x).sin() * 0.2;
+            let v = 0.02 + 0.5 * (0.5 + 0.5 * t) + if x > w as f32 * 0.6 { 2.0 } else { 0.0 };
             *p = [v; 3];
         }
         img
@@ -427,6 +491,24 @@ mod tests {
     }
 
     #[test]
+    fn hdr_removes_ghosts() {
+        let real = scene(240, 160);
+        let mut frames: Vec<Image> = [0.5f32, 1.0, 2.0]
+            .iter()
+            .map(|&s| Image { width: 240, height: 160, data: real.data.iter().map(|p| p.map(|v| (v * s).min(1.0))).collect() })
+            .collect();
+        // Someone walks through the dark frame: a block that isn't in the others.
+        for y in 40..80 {
+            for x in 20..60 {
+                frames[0].data[y * 240 + x] = [0.02, 0.02, 0.02];
+            }
+        }
+        let out = hdr(&frames).unwrap();
+        let (got, want) = (out.data[60 * 240 + 40][0], real.data[60 * 240 + 40][0]);
+        assert!((got - want).abs() < want * 0.15 + 0.01, "ghost left: {got} vs {want}");
+    }
+
+    #[test]
     fn panorama_finds_overlap() {
         let wide = scene(600, 200);
         let crop = |x0: usize| {
@@ -436,7 +518,7 @@ mod tests {
             }
             f
         };
-        let out = panorama(&[crop(0), crop(150), crop(300)]).unwrap();
+        let out = panorama(&[crop(0), crop(150), crop(300)], None).unwrap();
         assert!(out.width > 500, "width {}", out.width);
     }
 }
