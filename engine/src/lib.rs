@@ -8,6 +8,7 @@ pub mod adapt;
 pub mod analysis;
 pub mod color;
 pub mod cull;
+pub mod enhance;
 pub mod erase;
 pub mod ffi;
 pub mod io;

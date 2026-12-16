@@ -439,6 +439,32 @@ pub unsafe extern "C" fn acg_photo_thumb_b64(path: *const c_char, size: u32) -> 
     out_string(base64(&buf))
 }
 
+/// AI detail on the original photo, saved as a 16-bit PNG at `out_path`: `mode` 0 = noise
+/// reduction (`strength` 0..1), 2 = 2x bigger, 4 = 4x bigger. 0 = ok.
+/// # Safety
+/// `s` live; `out_path` a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_enhance(s: *const Session, mode: u32, strength: f32, out_path: *const c_char) -> i32 {
+    let s = &*s;
+    let Some(out) = in_str(out_path) else { set_error("null"); return -1 };
+    let model = &crate::ml::upscale4;
+    let res = match mode {
+        0 => crate::enhance::denoise(&s.full, strength, model),
+        m => crate::enhance::super_resolution(&s.full, m as usize, model),
+    }
+    .and_then(|img| io::save(&img, out, io::Format::Png16));
+    match res {
+        Ok(()) => 0,
+        Err(e) => { set_error(format!("{e:#}")); -1 }
+    }
+}
+
+/// Progress of the running enhance, 0..=1000.
+#[unsafe(no_mangle)]
+pub extern "C" fn acg_enhance_progress() -> u32 {
+    crate::enhance::PROGRESS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Merge photos into one: `kind` 0 = HDR, 1 = panorama. `paths_json` = ["...", ...] in
 /// shooting order; the result is saved as a 16-bit PNG at `out_path`. 0 = ok.
 /// # Safety
@@ -539,7 +565,7 @@ pub extern "C" fn acg_models() -> *mut c_char {
     use crate::ml::*;
     out_string(serde_json::json!({
         "subject": available(SUBJECT), "sky": available(SKY), "erase": available(INPAINT),
-        "depth": available(DEPTH), "scene": available(SCENE), "face": available(FACE),
+        "depth": available(DEPTH), "scene": available(SCENE), "face": available(FACE), "upscale": available(crate::ml::UPSCALE),
     }).to_string())
 }
 

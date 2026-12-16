@@ -220,7 +220,17 @@ fn ai_fill(orig: &[Rgb], hard: &[f32], cw: usize, ch: usize, inpaint: &dyn Fn(&[
     }
     let out = inpaint(&inp, &msk)?;
     let filled = Image { width: rw, height: rh, data: (0..rw * rh).map(|i| out[(i / rw) * S + i % rw]).collect() };
-    Ok(if scale < 1.0 { crate::ml::resize(&filled, cw, ch).data } else { filled.data })
+    if scale >= 1.0 {
+        return Ok(filled.data);
+    }
+    // Big area: the fill was made small. With the detail model, enlarge it with real
+    // texture instead of plain stretching (up to 4x sharper).
+    if crate::ml::available(crate::ml::UPSCALE) {
+        if let Ok(up) = crate::enhance::upscale_tiled(&filled, &crate::ml::upscale4) {
+            return Ok(crate::ml::resize(&up, cw, ch).data);
+        }
+    }
+    Ok(crate::ml::resize(&filled, cw, ch).data)
 }
 
 /// Seam match: carry the low-frequency difference from just outside the hole inside.

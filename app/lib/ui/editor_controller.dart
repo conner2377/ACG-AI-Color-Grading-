@@ -892,6 +892,39 @@ class EditorController extends ChangeNotifier {
     }, commit: true);
   }
 
+  /// AI detail (like Lightroom's Enhance): makes a new photo next to the original —
+  /// mode 0 = AI noise reduction, 2 / 4 = super resolution — and opens it with the same edit.
+  Future<void> enhance(int mode, {double strength = 0.7}) async {
+    final s = session, src = path;
+    if (s == null || src == null) return;
+    final dot = src.lastIndexOf('.');
+    final base = dot > 0 ? src.substring(0, dot) : src;
+    final out = '${base}_${mode == 0 ? 'AI노이즈제거' : '$mode배'}.png';
+    final label = mode == 0 ? 'AI가 노이즈를 지우는 중' : 'AI가 화질을 $mode배로 키우는 중';
+    final carried = cloneRecipe(recipe);
+    final timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      busy = '$label… ${(engineEnhanceProgress() * 100).round()}%';
+      notifyListeners();
+    });
+    final ok = await withBusy('$label…', () async {
+      await s.enhance(mode, strength, out);
+      return true;
+    });
+    timer.cancel();
+    if (ok != true) return;
+    await openPhoto(out);
+    if (path != out) return;
+    recipe = carried;
+    _history
+      ..clear()
+      ..add(jsonEncode(emptyRecipe()))
+      ..add(jsonEncode(recipe));
+    _hIndex = 1;
+    _scheduleRender();
+    notice = '새 사진으로 저장하고 같은 보정을 이어 붙였어요: ${out.split(Platform.pathSeparator).last}';
+    notifyListeners();
+  }
+
   /// Show blown highlights (red) and crushed shadows (blue) on the preview.
   bool clipWarning = false;
 

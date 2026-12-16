@@ -26,6 +26,8 @@ pub const INPAINT: &str = "lama_fp32.onnx";
 pub const DEPTH: &str = "depth-anything-v2-small.onnx";
 pub const SCENE: &str = "segformer-b0-ade.onnx";
 pub const FACE: &str = "face-parsing-q.onnx";
+/// Real-ESRGAN x4plus (BSD-3): 4x super resolution that also cleans noise and blur.
+pub const UPSCALE: &str = "realesrgan-x4plus.onnx";
 
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
@@ -161,6 +163,16 @@ fn normalized(mut d: Vec<f32>) -> Vec<f32> {
     let span = (hi - lo).max(1e-6);
     d.iter_mut().for_each(|v| *v = (*v - lo) / span);
     d
+}
+
+/// One Real-ESRGAN pass: display-encoded tile -> 4x bigger tile.
+pub fn upscale4(display: &Image) -> Result<Image> {
+    let (w, h) = (display.width, display.height);
+    let x = nchw(display, |_, v| v.clamp(0.0, 1.0));
+    let (shape, d) = run(UPSCALE, vec![(vec![1, 3, h as i64, w as i64], x)])?;
+    let (ow, oh) = (shape[3] as usize, shape[2] as usize);
+    let n = ow * oh;
+    Ok(Image { width: ow, height: oh, data: (0..n).map(|i| [d[i], d[n + i], d[2 * n + i]].map(|v| v.clamp(0.0, 1.0))).collect() })
 }
 
 /// Main subject probability (display-encoded input, any size). Returned at 1024².

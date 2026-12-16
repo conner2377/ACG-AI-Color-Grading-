@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../ai/ai_service.dart' show profiles;
 import '../engine/recipe.dart';
 import 'editor_controller.dart';
+import 'mask_tab.dart' show ModelCard;
 import 'widgets.dart';
 
 /// A slider bound to a recipe field.
@@ -268,6 +269,32 @@ class EffectsPanel extends StatelessWidget {
         recipeSlider(c, '블룸', 'bloom', min: 0, max: 1),
         const PanelLabel('렌즈'),
         recipeSlider(c, '비네팅', 'vignette'),
+        const PanelLabel('AI 화질'),
+        if (c.models['upscale'] != true)
+          ModelCard(c: c, keys: const ['upscale'], text: 'AI 노이즈 제거와 화질 키우기는 PC에서 돌아가는 AI 모델로 해요. 사진은 밖으로 나가지 않아요.')
+        else ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: OutlinedButton.icon(
+              onPressed: () => c.enhance(0, strength: 0.7),
+              icon: const Icon(Icons.grain, size: 16),
+              label: oneLine('AI 노이즈 제거'),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Row(children: [
+              Expanded(child: OutlinedButton(onPressed: () => c.enhance(2), child: oneLine('화질 2배 키우기'))),
+              const SizedBox(width: 8),
+              Expanded(child: OutlinedButton(onPressed: () => c.enhance(4), child: oneLine('4배'))),
+            ]),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('원본은 그대로 두고 옆에 새 사진(PNG)으로 만들어 지금 보정을 이어 붙여요. 큰 사진은 몇 분 걸려요.',
+                style: TextStyle(color: textDim, fontSize: 12)),
+          ),
+        ],
         const PanelLabel('렌즈 블러 (배경 흐리게)'),
         if (c.models['depth'] != true)
           const Padding(

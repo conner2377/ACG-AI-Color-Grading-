@@ -40,6 +40,9 @@ const aiModels = [
   AiModel('face', 'face-parsing-q.onnx',
       'https://huggingface.co/jonathandinu/face-parsing/resolve/main/onnx/model_quantized.onnx', '사람 세부 인식', 85,
       89439678, '5bab9bfb3cb979f3098ac3b934b1641dbf87f835e0b03c2ca6d88dcf18c83d27'),
+  AiModel('upscale', 'realesrgan-x4plus.onnx',
+      'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/899dc1e4b22bbf1955c2f1739c085edc080cb366/realesrgan-x4plus.onnx',
+      'AI 화질', 64, 67051618, '4ed6a45a8185bde6c8d7c7790a6e80e3c5b9f608946f634021068dd0fd0473c8'),
 ];
 
 class ModelStore {
