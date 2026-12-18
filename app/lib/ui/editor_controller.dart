@@ -206,7 +206,17 @@ class EditorController extends ChangeNotifier {
       erasePendingOverlay = null;
       recipe = emptyRecipe();
       // RAW files are flat without a profile; start them like a camera would.
-      if (photoExtensions.skip(5).any((e) => p.toLowerCase().endsWith('.$e'))) recipe['profile'] = 'standard';
+      if (photoExtensions.skip(5).any((e) => p.toLowerCase().endsWith('.$e'))) {
+        // Start like the camera's own JPEG when the file carries one, else a standard base.
+        final look = await session!.cameraLook(p).catchError((_) => null);
+        if (look != null) {
+          recipe
+            ..['profile'] = 'camera'
+            ..['camera_look'] = look;
+        } else {
+          recipe['profile'] = 'standard';
+        }
+      }
       _history
         ..clear()
         ..add(jsonEncode(recipe));
@@ -353,7 +363,11 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void reset() => setRecipe(emptyRecipe());
+  /// Back to how the photo opened (a RAW keeps its camera look).
+  void reset() {
+    final look = recipe['camera_look'];
+    setRecipe(emptyRecipe()..addAll({if (look != null) 'profile': 'camera', 'camera_look': ?look}));
+  }
 
   /// The edit a template is layered on: the state before the last template (so
   /// clicking through templates doesn't stack them), or the histogram baseline when the
@@ -366,7 +380,7 @@ class EditorController extends ChangeNotifier {
 
   /// Kept when a look or AI edit is applied: framing, masks, erase layers and the profile.
   static const _geometryKeys = [
-    'angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'profile',
+    'angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'profile', 'camera_look',
     'distortion', 'vertical', 'horizontal', 'defringe',
   ];
 

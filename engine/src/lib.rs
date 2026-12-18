@@ -24,6 +24,7 @@ pub mod upright;
 pub mod pipeline;
 pub mod polish;
 pub mod presets;
+pub mod raw_look;
 pub mod recipe;
 
 pub use pipeline::{apply, Image};

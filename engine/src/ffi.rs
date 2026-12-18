@@ -465,6 +465,17 @@ pub extern "C" fn acg_enhance_progress() -> u32 {
     crate::enhance::PROGRESS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// "Camera" profile of the RAW photo at `path` (opened in `s`): JSON CameraLook or "null".
+/// # Safety
+/// `s` live; `path` a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_camera_look(s: *const Session, path: *const c_char) -> *mut c_char {
+    let s = &*s;
+    let Some(p) = in_str(path) else { set_error("path: null"); return std::ptr::null_mut() };
+    let look = io::is_raw(std::path::Path::new(p)).then(|| crate::raw_look::camera_look(std::path::Path::new(p), &s.full)).flatten();
+    out_string(serde_json::to_string(&look).unwrap_or_else(|_| "null".into()))
+}
+
 /// Merge photos into one: `kind` 0 = HDR, 1 = panorama. `paths_json` = ["...", ...] in
 /// shooting order; the result is saved as a 16-bit PNG at `out_path`. 0 = ok.
 /// # Safety

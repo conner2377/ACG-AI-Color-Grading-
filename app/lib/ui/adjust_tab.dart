@@ -75,6 +75,7 @@ class _ProfilePicker extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
       child: Wrap(spacing: 6, runSpacing: 6, children: [
         chip('', '없음'),
+        if (c.recipe['camera_look'] != null) chip('camera', '카메라 그대로'),
         for (final e in profiles.entries) chip(e.key, e.value),
       ]),
     );

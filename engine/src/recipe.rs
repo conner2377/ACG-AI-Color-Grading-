@@ -149,6 +149,18 @@ pub struct Recipe {
     /// "portrait", "landscape", "flat", "mono". Empty = none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub profile: String,
+    /// The "camera" profile of a RAW file: the look of the camera's own JPEG, measured from
+    /// the preview stored in the file (see raw_look).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_look: Option<CameraLook>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CameraLook {
+    pub exposure: f32,
+    /// Tone curve on lightness (like `curve`).
+    pub curve: Vec<(f32, f32)>,
+    pub saturation: f32,
 }
 
 impl Default for Recipe {
@@ -213,6 +225,7 @@ impl Default for Recipe {
             masks: Vec::new(),
             erase: Vec::new(),
             profile: String::new(),
+            camera_look: None,
         }
     }
 }
@@ -236,6 +249,25 @@ impl Recipe {
     /// so every slider at 0 shows the profile's look.
     pub fn with_profile(&self) -> Option<Recipe> {
         // (contrast, highlights, shadows, vibrance, saturation, dehaze, mono)
+        if self.profile == "camera" {
+            let look = self.camera_look.as_ref()?;
+            let mut r = self.clone();
+            r.profile.clear();
+            r.exposure += look.exposure;
+            r.saturation = (r.saturation + look.saturation).clamp(-1.0, 1.0);
+            // The camera curve goes under the user's curve: user(camera(x)).
+            let user = crate::pipeline::curve_lut(&self.curve, 256);
+            let cam = crate::pipeline::curve_lut(&look.curve, 256)?;
+            let at = |l: &[f32], x: f32| l[((x * 255.0).round() as usize).min(255)];
+            r.curve = (0..=16)
+                .map(|i| {
+                    let x = i as f32 / 16.0;
+                    let y = at(&cam, x);
+                    (x, user.as_ref().map_or(y, |u| at(u, y)))
+                })
+                .collect();
+            return Some(r);
+        }
         let (c, hi, sh, vib, sat, dh, mono) = match self.profile.as_str() {
             "standard" => (0.15, -0.1, 0.05, 0.1, 0.0, 0.0, false),
             "vivid" => (0.25, -0.1, 0.05, 0.25, 0.15, 0.03, false),

@@ -77,6 +77,7 @@ class _Lib {
   late final loadCube = _l.lookupFunction<_CubeN, _CubeN>('acg_load_cube');
   late final cullMeasure = _l.lookupFunction<_Str2N, _Str2N>('acg_cull_measure');
   late final cullGroup = _l.lookupFunction<_CubeN, _CubeN>('acg_cull_group');
+  late final cameraLook = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>)>('acg_camera_look');
   late final enhance = _l.lookupFunction<Int32 Function(Pointer<Void>, Uint32, Float, Pointer<Utf8>),
       int Function(Pointer<Void>, int, double, Pointer<Utf8>)>('acg_enhance');
   late final enhanceProgress = _l.lookupFunction<Uint32 Function(), int Function()>('acg_enhance_progress');
@@ -276,6 +277,10 @@ class EngineSession {
         final rc = lib.enhance(Pointer.fromAddress(a), mode, strength, out.toNativeUtf8(allocator: arena));
         if (rc != 0) throw EngineException(lib.error());
       }));
+
+  /// RAW only: the camera's own look measured from the JPEG preview inside the file, or null.
+  Future<Map<String, dynamic>?> cameraLook(String path) => _run((lib, a) => using((arena) =>
+      jsonDecode(lib.takeString(lib.cameraLook(Pointer.fromAddress(a), path.toNativeUtf8(allocator: arena)))) as Map<String, dynamic>?));
 
   /// Straighten angle and vertical perspective that make lines straight: {angle, vertical}.
   Future<Map<String, dynamic>> autoUpright(Map<String, dynamic> recipe) {
