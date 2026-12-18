@@ -908,6 +908,9 @@ class EditorController extends ChangeNotifier {
 
   /// AI detail (like Lightroom's Enhance): makes a new photo next to the original —
   /// mode 0 = AI noise reduction, 2 / 4 = super resolution — and opens it with the same edit.
+  /// Use the fast detail model (about 12x faster, a little softer).
+  bool enhanceFast = false;
+
   Future<void> enhance(int mode, {double strength = 0.7}) async {
     final s = session, src = path;
     if (s == null || src == null) return;
@@ -921,7 +924,8 @@ class EditorController extends ChangeNotifier {
       notifyListeners();
     });
     final ok = await withBusy('$label…', () async {
-      await s.enhance(mode, strength, out);
+      final fast = models['upscale_fast'] == true && (enhanceFast || models['upscale'] != true);
+      await s.enhance(mode, strength, out, fast: fast);
       return true;
     });
     timer.cancel();

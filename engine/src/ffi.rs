@@ -440,14 +440,14 @@ pub unsafe extern "C" fn acg_photo_thumb_b64(path: *const c_char, size: u32) -> 
 }
 
 /// AI detail on the original photo, saved as a 16-bit PNG at `out_path`: `mode` 0 = noise
-/// reduction (`strength` 0..1), 2 = 2x bigger, 4 = 4x bigger. 0 = ok.
+/// reduction (`strength` 0..1), 2 = 2x bigger, 4 = 4x bigger; `fast` != 0 = the fast model. 0 = ok.
 /// # Safety
 /// `s` live; `out_path` a valid C string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn acg_enhance(s: *const Session, mode: u32, strength: f32, out_path: *const c_char) -> i32 {
+pub unsafe extern "C" fn acg_enhance(s: *const Session, mode: u32, strength: f32, fast: u32, out_path: *const c_char) -> i32 {
     let s = &*s;
     let Some(out) = in_str(out_path) else { set_error("null"); return -1 };
-    let model = &crate::ml::upscale4;
+    let model: &dyn Fn(&Image) -> anyhow::Result<Image> = if fast != 0 { &crate::ml::upscale4_fast } else { &crate::ml::upscale4 };
     let res = match mode {
         0 => crate::enhance::denoise(&s.full, strength, model),
         m => crate::enhance::super_resolution(&s.full, m as usize, model),
@@ -581,7 +581,7 @@ pub extern "C" fn acg_models() -> *mut c_char {
     use crate::ml::*;
     out_string(serde_json::json!({
         "subject": available(SUBJECT), "sky": available(SKY), "erase": available(INPAINT),
-        "depth": available(DEPTH), "scene": available(SCENE), "face": available(FACE), "upscale": available(crate::ml::UPSCALE),
+        "depth": available(DEPTH), "scene": available(SCENE), "face": available(FACE), "upscale": available(crate::ml::UPSCALE), "upscale_fast": available(crate::ml::UPSCALE_FAST),
     }).to_string())
 }
 

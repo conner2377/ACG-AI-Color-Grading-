@@ -8,5 +8,9 @@ fn main() -> anyhow::Result<()> {
     let t = std::time::Instant::now();
     enhance::upscale_tiled(&img, &ml::upscale4)?;
     println!("0.7 MP in {:?}", t.elapsed());
+    ml::upscale4_fast(&Image::new(64, 64))?;
+    let t = std::time::Instant::now();
+    enhance::upscale_tiled(&img, &ml::upscale4_fast)?;
+    println!("fast: 0.7 MP in {:?}", t.elapsed());
     Ok(())
 }

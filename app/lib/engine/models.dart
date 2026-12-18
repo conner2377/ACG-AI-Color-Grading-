@@ -43,6 +43,9 @@ const aiModels = [
   AiModel('upscale', 'realesrgan-x4plus.onnx',
       'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/899dc1e4b22bbf1955c2f1739c085edc080cb366/realesrgan-x4plus.onnx',
       'AI 화질', 64, 67051618, '4ed6a45a8185bde6c8d7c7790a6e80e3c5b9f608946f634021068dd0fd0473c8'),
+  AiModel('upscale_fast', 'realesr-general-x4v3.onnx',
+      'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/899dc1e4b22bbf1955c2f1739c085edc080cb366/realesr-general-x4v3.onnx',
+      'AI 화질 빠른 모드', 5, 4866396, '924ebad6532777303582d4ce7811849b88869231a3ae7093e0f21200249df8d5'),
 ];
 
 class ModelStore {

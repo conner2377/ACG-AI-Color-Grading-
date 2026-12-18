@@ -271,9 +271,20 @@ class EffectsPanel extends StatelessWidget {
         const PanelLabel('렌즈'),
         recipeSlider(c, '비네팅', 'vignette'),
         const PanelLabel('AI 화질'),
-        if (c.models['upscale'] != true)
-          ModelCard(c: c, keys: const ['upscale'], text: 'AI 노이즈 제거와 화질 키우기는 PC에서 돌아가는 AI 모델로 해요. 사진은 밖으로 나가지 않아요.')
-        else ...[
+        ModelCard(c: c, keys: const ['upscale', 'upscale_fast'],
+            text: 'AI 노이즈 제거와 화질 키우기는 PC에서 돌아가는 AI 모델로 해요. 사진은 밖으로 나가지 않아요. 고화질 64MB, 빠른 모드 5MB.'),
+        if (c.models['upscale'] == true || c.models['upscale_fast'] == true) ...[
+          if (c.models['upscale'] == true && c.models['upscale_fast'] == true)
+            SwitchListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+              title: const Text('빠른 모드 (약 12배 빠름, 조금 덜 선명)', style: TextStyle(fontSize: 12.5)),
+              value: c.enhanceFast,
+              onChanged: (v) {
+                c.enhanceFast = v;
+                c.touch();
+              },
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: OutlinedButton.icon(

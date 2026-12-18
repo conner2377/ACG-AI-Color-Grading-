@@ -78,8 +78,8 @@ class _Lib {
   late final cullMeasure = _l.lookupFunction<_Str2N, _Str2N>('acg_cull_measure');
   late final cullGroup = _l.lookupFunction<_CubeN, _CubeN>('acg_cull_group');
   late final cameraLook = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>)>('acg_camera_look');
-  late final enhance = _l.lookupFunction<Int32 Function(Pointer<Void>, Uint32, Float, Pointer<Utf8>),
-      int Function(Pointer<Void>, int, double, Pointer<Utf8>)>('acg_enhance');
+  late final enhance = _l.lookupFunction<Int32 Function(Pointer<Void>, Uint32, Float, Uint32, Pointer<Utf8>),
+      int Function(Pointer<Void>, int, double, int, Pointer<Utf8>)>('acg_enhance');
   late final enhanceProgress = _l.lookupFunction<Uint32 Function(), int Function()>('acg_enhance_progress');
   late final merge = _l.lookupFunction<Int32 Function(Uint32, Pointer<Utf8>, Pointer<Utf8>), int Function(int, Pointer<Utf8>, Pointer<Utf8>)>('acg_merge');
   late final renderMask = _l.lookupFunction<_MaskN, _MaskD>('acg_render_mask');
@@ -273,8 +273,8 @@ class EngineSession {
 
   /// AI detail on the original photo, saved as a 16-bit PNG at [out]:
   /// mode 0 = noise reduction ([strength] 0..1), 2 / 4 = that many times bigger.
-  Future<void> enhance(int mode, double strength, String out) => _run((lib, a) => using((arena) {
-        final rc = lib.enhance(Pointer.fromAddress(a), mode, strength, out.toNativeUtf8(allocator: arena));
+  Future<void> enhance(int mode, double strength, String out, {bool fast = false}) => _run((lib, a) => using((arena) {
+        final rc = lib.enhance(Pointer.fromAddress(a), mode, strength, fast ? 1 : 0, out.toNativeUtf8(allocator: arena));
         if (rc != 0) throw EngineException(lib.error());
       }));
 
