@@ -131,6 +131,7 @@ class EditorController extends ChangeNotifier {
           r = blendRecipe(base, layerRecipe(base, style), templateAmount);
         }
         final name = p.split(RegExp(r'[\\/]')).last.replaceAll(RegExp(r'\.[^.]+$'), '');
+        if (r['lens_off'] == true) await s.setLensCorrection(false);
         await s.export(r, '$outDir${Platform.pathSeparator}$name$suffix.$ext', jpegQuality: quality, options: options);
         done++;
         onProgress?.call(done);
@@ -231,6 +232,7 @@ class EditorController extends ChangeNotifier {
       cropping = false;
       cropAspect = null;
       cropAspectLabel = '자유';
+      lens = await session!.lensInfo().catchError((_) => null);
       original = await frameToImage(await session!.renderPreview(emptyRecipe()));
       preview = original;
       _originalGeoKey = jsonEncode(withGeometryOf(emptyRecipe(), emptyRecipe()));
@@ -380,7 +382,7 @@ class EditorController extends ChangeNotifier {
 
   /// Kept when a look or AI edit is applied: framing, masks, erase layers and the profile.
   static const _geometryKeys = [
-    'angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'profile', 'camera_look',
+    'angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'profile', 'camera_look', 'lens_off',
     'distortion', 'vertical', 'horizontal', 'defringe',
   ];
 
@@ -908,6 +910,15 @@ class EditorController extends ChangeNotifier {
 
   /// AI detail (like Lightroom's Enhance): makes a new photo next to the original —
   /// mode 0 = AI noise reduction, 2 / 4 = super resolution — and opens it with the same edit.
+  /// Lens found in the lens database for this photo: {"name", "on"}, or null.
+  Map<String, dynamic>? lens;
+
+  void setLensCorrection(bool on) {
+    final r = cloneRecipe(recipe);
+    on ? r.remove('lens_off') : r['lens_off'] = true;
+    setRecipe(r);
+  }
+
   /// Use the fast detail model (about 12x faster, a little softer).
   bool enhanceFast = false;
 
@@ -975,6 +986,13 @@ class EditorController extends ChangeNotifier {
       while (_dirty && session != null) {
         _dirty = false;
         final r = cropping ? (cloneRecipe(recipe)..remove('crop')) : recipe;
+        // Automatic lens correction lives in the session; follow the recipe (also on undo).
+        final lensOn = r['lens_off'] != true;
+        if (lens != null && lens!['on'] != lensOn) {
+          await session!.setLensCorrection(lensOn);
+          lens = {...lens!, 'on': lensOn};
+          _originalGeoKey = '';
+        }
         // The "before" image is framed like the edit but without masks or erase.
         final geo = withGeometryOf(emptyRecipe(), r)
           ..remove('masks')

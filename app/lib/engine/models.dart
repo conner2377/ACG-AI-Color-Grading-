@@ -62,6 +62,7 @@ class ModelStore {
     if (!_init) {
       Directory(dir).createSync(recursive: true);
       engineSetModelDir(dir);
+      engineSetLensDir([File(Platform.resolvedExecutable).parent.path, 'data', 'flutter_assets', 'assets', 'lensfun'].join(Platform.pathSeparator));
       _init = true;
     }
     return engineModels();

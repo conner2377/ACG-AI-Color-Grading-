@@ -40,6 +40,10 @@ pub struct Session {
     /// Last rendered preview as RGBA8 (kept alive for the caller to read).
     rgba: Vec<u8>,
     thumb: Vec<u8>,
+    path: String,
+    /// The lens found in the lens database, and whether its correction is applied.
+    lens: Option<crate::lensprofile::Profile>,
+    lens_on: bool,
 }
 
 fn to_rgba(img: &Image, out: &mut Vec<u8>) {
@@ -238,8 +242,12 @@ pub unsafe extern "C" fn acg_open(path: *const c_char, preview_size: u32) -> *mu
     let Some(path) = in_str(path) else { set_error("invalid path"); return std::ptr::null_mut() };
     match io::load(path) {
         Ok(full) => {
+            // Lens correction is on by default, like a camera's own JPEG.
+            let lens = crate::lensprofile::read_shot(Path::new(path)).and_then(|s| crate::lensprofile::find(&s));
+            let full = match &lens { Some(p) => crate::lensprofile::apply(&full, p), None => full };
             let preview = full.downscale(preview_size.max(64) as usize);
-            Box::into_raw(Box::new(Session { full, preview, seg: None, patches: Default::default(), rgba: Vec::new(), thumb: Vec::new() }))
+            let lens_on = lens.is_some();
+            Box::into_raw(Box::new(Session { full, preview, seg: None, patches: Default::default(), rgba: Vec::new(), thumb: Vec::new(), path: path.to_string(), lens, lens_on }))
         }
         Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
     }
@@ -553,6 +561,45 @@ pub unsafe extern "C" fn acg_load_cube(path: *const c_char) -> *mut c_char {
         }
         Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
     }
+}
+
+/// Folder of the lensfun lens database (XML files).
+/// # Safety
+/// `dir` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_set_lens_dir(dir: *const c_char) {
+    if let Some(d) = in_str(dir) {
+        crate::lensprofile::set_dir(Path::new(d));
+    }
+}
+
+/// JSON {"name": lens, "on": bool} of the automatic lens correction, or "null".
+/// # Safety
+/// `s` live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_lens_info(s: *const Session) -> *mut c_char {
+    let s = &*s;
+    let v = s.lens.as_ref().map(|p| serde_json::json!({"name": p.name, "on": s.lens_on}));
+    out_string(v.map_or("null".into(), |v| v.to_string()))
+}
+
+/// Turn the automatic lens correction on or off (re-reads the photo). 0 = ok.
+/// # Safety
+/// `s` live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_set_lens_correction(s: *mut Session, on: u32) -> i32 {
+    let s = &mut *s;
+    let on = on != 0 && s.lens.is_some();
+    if on == s.lens_on {
+        return 0;
+    }
+    let full = match io::load(&s.path) { Ok(i) => i, Err(e) => { set_error(format!("{e:#}")); return -1 } };
+    s.full = match (&s.lens, on) { (Some(p), true) => crate::lensprofile::apply(&full, p), _ => full };
+    s.preview = s.full.downscale(s.preview.width.max(s.preview.height));
+    s.seg = None;
+    s.patches.clear();
+    s.lens_on = on;
+    0
 }
 
 /// Where the local AI model files are (the app downloads them there).

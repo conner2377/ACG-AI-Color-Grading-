@@ -84,6 +84,9 @@ class _Lib {
   late final merge = _l.lookupFunction<Int32 Function(Uint32, Pointer<Utf8>, Pointer<Utf8>), int Function(int, Pointer<Utf8>, Pointer<Utf8>)>('acg_merge');
   late final renderMask = _l.lookupFunction<_MaskN, _MaskD>('acg_render_mask');
   late final setModelDir = _l.lookupFunction<_SetDirN, _SetDirD>('acg_set_model_dir');
+  late final setLensDir = _l.lookupFunction<_SetDirN, _SetDirD>('acg_set_lens_dir');
+  late final lensInfo = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>), Pointer<Utf8> Function(Pointer<Void>)>('acg_lens_info');
+  late final setLensCorrection = _l.lookupFunction<Int32 Function(Pointer<Void>, Uint32), int Function(Pointer<Void>, int)>('acg_set_lens_correction');
   late final models = _l.lookupFunction<_StrN, _StrN>('acg_models');
   late final warmup = _l.lookupFunction<Int32 Function(Uint32), int Function(int)>('acg_ml_warmup');
   late final photoThumb = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Uint32), Pointer<Utf8> Function(Pointer<Utf8>, int)>('acg_photo_thumb_b64');
@@ -133,6 +136,9 @@ Frame _render(_Lib lib, int addr, String recipe, int? thumb) {
 
 /// Folder with the local AI model files. Each isolate loads the engine library on its
 /// own, but the library (and this setting) is shared by the whole process.
+/// Where the bundled lens database is (inside the app's assets).
+void engineSetLensDir(String dir) => using((arena) => _Lib().setLensDir(dir.toNativeUtf8(allocator: arena)));
+
 void engineSetModelDir(String dir) => using((arena) => _Lib().setModelDir(dir.toNativeUtf8(allocator: arena)));
 
 /// Which local AI models are installed: {subject, sky, erase}.
@@ -277,6 +283,14 @@ class EngineSession {
         final rc = lib.enhance(Pointer.fromAddress(a), mode, strength, fast ? 1 : 0, out.toNativeUtf8(allocator: arena));
         if (rc != 0) throw EngineException(lib.error());
       }));
+
+  /// The lens found for automatic correction: {"name": ..., "on": bool}, or null.
+  Future<Map<String, dynamic>?> lensInfo() =>
+      _run((lib, a) => jsonDecode(lib.takeString(lib.lensInfo(Pointer.fromAddress(a)))) as Map<String, dynamic>?);
+
+  Future<void> setLensCorrection(bool on) => _run((lib, a) {
+        if (lib.setLensCorrection(Pointer.fromAddress(a), on ? 1 : 0) != 0) throw EngineException(lib.error());
+      });
 
   /// RAW only: the camera's own look measured from the JPEG preview inside the file, or null.
   Future<Map<String, dynamic>?> cameraLook(String path) => _run((lib, a) => using((arena) =>

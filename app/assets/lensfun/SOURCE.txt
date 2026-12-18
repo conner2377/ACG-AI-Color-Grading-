@@ -1,0 +1,3 @@
+Lens correction data from the lensfun project (https://github.com/lensfun/lensfun, data/db).
+Licensed under Creative Commons Attribution-ShareAlike 3.0: https://creativecommons.org/licenses/by-sa/3.0/
+Copyright the lensfun contributors. Unmodified.

@@ -259,6 +259,15 @@ class CropPanel extends StatelessWidget {
         ]),
       ),
       const PanelLabel('렌즈·원근'),
+      if (c.lens != null)
+        SwitchListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+          title: const Text('렌즈 자동 보정', style: TextStyle(fontSize: 12.5)),
+          subtitle: Text('${c.lens!['name']} · 휘어짐, 가장자리 어두움, 색 번짐', style: const TextStyle(color: textDim, fontSize: 11.5)),
+          value: c.recipe['lens_off'] != true,
+          onChanged: c.setLensCorrection,
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
         child: Row(children: [

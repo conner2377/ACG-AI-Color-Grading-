@@ -79,6 +79,7 @@ flutter:
 
   assets:
     - assets/knowledge/technique_cards.json
+    - assets/lensfun/
 
   # To add assets to your application, add an assets section, like this:
   # assets:
