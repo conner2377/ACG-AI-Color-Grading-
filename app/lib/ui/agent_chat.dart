@@ -21,9 +21,13 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ai/ai_service.dart';
 import '../engine/engine.dart';
+import '../engine/geo.dart';
+import '../engine/recipe.dart';
+import '../search/photo_search.dart';
 import 'ai_settings.dart';
 import 'editor_controller.dart';
 import 'export_options.dart';
@@ -39,6 +43,9 @@ Reply with ONE JSON object and nothing else:
 {
   "reply": "한국어 답변 (질문에 대한 설명, 조언. 3-6문장 이내, 필요하면 줄바꿈 목록)",
   "action": null or one of the actions below,
+  "actions": [ ... ]  (instead of "action", only when the user asks for several steps in one
+     message and "multi" is enabled: up to 5 actions run in this order, e.g. straighten →
+     crop → edit; put "apply_now": true on the first action to run them all now),
   "suggestions": ["사용자가 이어서 누를 만한 짧은 한국어 요청", "..."]  (0-3)
 }
 
@@ -77,10 +84,24 @@ Actions:
   "organize" | "merge" | "open" | "compare" | "undo" | "redo" | "reset"}: app commands
   (save/export the photo, export many, save or load a work, photo organizer, HDR/panorama
   merge, open a photo, before/after compare, undo, redo, back to the original).
-- {"type": "pick_best"}: the user wants the best photo(s) of a folder. The app ranks the
-  folder and opens the winner. Reply with one short line (e.g. "폴더를 살펴볼게요").
-- {"type": "batch"}: the user wants other photos edited in the same style as the current
-  edit. The app shows the folder's photos to choose from. Only when a photo is open.
+- {"type": "pick_best", "query": ""}: the user wants the best photo(s) of a folder. The app
+  ranks the folder and opens the winner. "query" (optional, needs "search"): only photos
+  matching words like "노을", "바다", "사람" are considered. Reply with one short line.
+- {"type": "batch", "query": ""}: the user wants other photos edited in the same style as
+  the current edit. The app shows the folder's photos to choose from; with "query" (needs
+  "search") the matching photos come first, already ticked. Only when a photo is open.
+- {"type": "erase", "what": "전봇대", "points": [[x, y], ...]}: remove an object the user
+  names (needs "erase"). 1-4 points ON the object, in 0..1 of the image you SEE (top-left
+  origin); the app outlines it in red in the 지우기 tab and the user confirms. If you can't
+  see it, ask where it is instead.
+- {"type": "export", "preset": "insta_feed" | "insta_grid" | "insta_square" | "insta_story" |
+  "web" | "wallpaper" | "print"}: save a copy for a use (needs "export"): Instagram feed 4:5
+  1080x1350, Instagram 3:4 1080x1440, square 1080, story 9:16 1080x1920, web/blog 2048px,
+  desktop wallpaper 16:9 3840px, print = full-size 16-bit TIFF. Crops to the ratio from the
+  center of the current framing; the edit itself does not change.
+- {"type": "match_reference", "request": "원하는 점"}: the user attached a reference photo
+  (see the request) and wants this photo to look like it (needs "reference"). The AI tab
+  makes 3 variations that follow its colors.
 - {"type": "variations", "request": "원하는 분위기"}: the user wants several style options
   for a mood ("필름 느낌으로 몇 가지"). The AI tab will show 3 variations to pick from.
 - null: questions, advice ("어떤 스타일이 좋을까?"), anything without an action. For style
@@ -92,6 +113,8 @@ fixes (where the subject sits, horizon, edges, space in the look direction, dist
 based on the <composition> cards when given. If a crop or straighten would fix it, attach
 that action (one) and end with "이렇게 잘라 드릴까요?". Some fixes need a new shot; say so.
 If the user asks for something the app can't do, say so honestly and offer the closest thing.
+Features listed as disabled in the request are turned off by the user: don't use them; if
+asked, say it is turned off in the agent settings (⚙ in the chat).
 
 Grading taste: correct problems first, then style; a few moderate moves beat many strong
 ones; keep skin natural (never orange, grey or magenta); don't stack contrast tools.
@@ -104,7 +127,9 @@ class AgentMsg {
   AiVariation? edit;
   bool applied = false;
 
-  /// A proposed action and its button label ("바로 적용하기", "이 구도로 자르기"…).
+  /// Proposed actions (label, run) and the button that runs them all in order.
+  final steps = <(String, Future<void> Function())>[];
+  bool changesLook = false;
   Future<void> Function()? run;
   String runLabel = '바로 적용하기';
 
@@ -117,10 +142,65 @@ class AgentMsg {
   List<String> chips = const [];
 }
 
+/// The agent's features, each one switchable in the chat's ⚙ settings (saved on this PC).
+class AgentPrefs {
+  static const labels = <String, (String, String)>{
+    'photo': ('AI에 사진 미리보기 보내기', '끄면 사진 없이 보정 수치와 통계만 보고 답해요. 구도 피드백, 말로 지우기, 결과 점검은 사진이 있어야 해요. 원본 파일은 켜 둬도 보내지 않아요.'),
+    'multi': ('여러 단계 한 번에', '"수평 맞추고 4:5로 자른 다음 필름 느낌으로"처럼 한 번에 여러 작업을 해요.'),
+    'reference': ('참고 사진 따라 하기', '📎로 사진을 붙이고 "이 느낌으로"라고 하면 그 색감을 따라 보정해요.'),
+    'erase': ('말로 지우기', '"오른쪽 전봇대 지워줘"라고 하면 지울 곳을 찾아 빨갛게 표시해요.'),
+    'search': ('검색으로 사진 고르기', '"노을 사진만 같은 스타일로"처럼 사진 검색으로 골라요.'),
+    'export': ('용도별 내보내기', '"인스타용으로 저장해줘"라고 하면 비율, 크기, 선명도를 맞춰 저장해요.'),
+    'check': ('보정 후 결과 점검', '적용한 뒤 AI가 결과를 다시 보고 문제가 있으면 알려 줘요. AI 호출이 한 번 더 들어요.'),
+  };
+  final on = <String, bool>{for (final k in labels.keys) k: true};
+  bool operator [](String k) => on[k] ?? true;
+
+  static Future<AgentPrefs> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final a = AgentPrefs();
+    for (final k in labels.keys) {
+      a.on[k] = prefs.getBool('agent.$k') ?? true;
+    }
+    return a;
+  }
+
+  Future<void> set(String k, bool v) async {
+    on[k] = v;
+    await (await SharedPreferences.getInstance()).setBool('agent.$k', v);
+  }
+
+  List<String> get disabled => [for (final e in on.entries) if (!e.value) e.key];
+}
+
 /// Chat history, kept by the page so it survives closing the panel.
 class AgentSession {
   final msgs = <AgentMsg>[];
   bool busy = false;
+  AgentPrefs prefs = AgentPrefs();
+
+  /// Reference photo attached with 📎 ("이 느낌으로"), until removed.
+  String? reference;
+}
+
+/// Ready-made export targets: label, aspect (w/h, 0 = keep), long side (0 = original), output sharpening, format.
+const exportPresets = <String, (String, double, int, double, String)>{
+  'insta_feed': ('인스타 피드 4:5', 4 / 5, 1350, 0.3, 'jpg'),
+  'insta_grid': ('인스타 3:4', 3 / 4, 1440, 0.3, 'jpg'),
+  'insta_square': ('인스타 정사각', 1, 1080, 0.3, 'jpg'),
+  'insta_story': ('인스타 스토리 9:16', 9 / 16, 1920, 0.3, 'jpg'),
+  'web': ('블로그·웹', 0, 2048, 0.25, 'jpg'),
+  'wallpaper': ('PC 배경화면 16:9', 16 / 9, 3840, 0.15, 'jpg'),
+  'print': ('인화·인쇄용 TIFF', 0, 0, 0, 'tif'),
+};
+
+/// The centered crop of pixel [aspect] inside the current framing [cur] (x, y, w, h) of an
+/// [iw]x[ih] photo turned by [turns] quarter turns.
+List<double> aspectCrop(List<double> cur, double aspect, int iw, int ih, int turns) {
+  final fw = (turns.isOdd ? ih : iw) * cur[2], fh = (turns.isOdd ? iw : ih) * cur[3];
+  final na = aspect * fh / fw;
+  final w = na >= 1 ? 1.0 : na, h = na >= 1 ? 1 / na : 1.0;
+  return composeCrop(cur, [(1 - w) / 2, (1 - h) / 2, w, h]);
 }
 
 final _thumbCache = <String, Future<Uint8List>>{};
@@ -219,7 +299,59 @@ class _AgentChatState extends State<AgentChat> {
   EditorController get c => widget.c;
   AgentSession get s => widget.session;
 
-  static const _starters = ['이 폴더에서 가장 잘 나온 사진 골라줘', '어떤 스타일로 보정하면 좋을까?', '지금 보정 그대로 다른 사진들도 보정해줘', '하늘을 더 깊게 하려면 커브를 어떻게 만져?', '이 사진 구도 어때? 피드백 해줘'];
+  static const _starters = ['이 폴더에서 가장 잘 나온 사진 골라줘', '어떤 스타일로 보정하면 좋을까?', '지금 보정 그대로 다른 사진들도 보정해줘', '하늘을 더 깊게 하려면 커브를 어떻게 만져?', '이 사진 구도 어때? 피드백 해줘', '수평 맞추고 인스타 4:5로 저장해줘'];
+
+  @override
+  void initState() {
+    super.initState();
+    AgentPrefs.load().then((v) {
+      if (mounted) setState(() => s.prefs = v);
+    });
+  }
+
+  Future<void> _attach() async {
+    final f = await openFile(acceptedTypeGroups: [XTypeGroup(label: '사진', extensions: photoExtensions)]);
+    if (f != null) setState(() => s.reference = f.path);
+  }
+
+  Future<void> _openPrefs() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('AI 에이전트 설정'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final e in AgentPrefs.labels.entries)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(e.value.$1),
+                      subtitle: Text(e.value.$2, style: const TextStyle(fontSize: 12, color: textDim, height: 1.45)),
+                      value: s.prefs[e.key],
+                      onChanged: (v) async {
+                        await s.prefs.set(e.key, v);
+                        set(() {});
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    '사진과 상관없는 질문은 AI를 부르지 않고 바로 안내해요. 보정은 언제나 PC에서 원본 해상도로 하고, AI에는 작은 미리보기와 보정 수치만 보내요.',
+                    style: TextStyle(fontSize: 12, color: textDim, height: 1.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기'))],
+        ),
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -271,10 +403,11 @@ class _AgentChatState extends State<AgentChat> {
       final session = c.session;
       final images = <String>[];
       final buf = StringBuffer();
+      final pr = s.prefs;
       if (session != null && c.path != null) {
-        images.add(await session.aiThumbnail(c.recipe, size: 640));
+        if (pr['photo']) images.add(await session.aiThumbnail(c.recipe, size: 640));
         buf
-          ..writeln('Open photo: ${p.basename(c.path!)} (the image is the current edit)')
+          ..writeln('Open photo: ${p.basename(c.path!)} ${pr['photo'] ? '(the FIRST image is the current edit)' : '(the user turned off sending the photo: answer from the values and statistics; you cannot see it)'}')
           ..writeln('Photo statistics: ${jsonEncode(c.stats ?? await session.analyze())}')
           ..writeln('Current edit values: ${jsonEncode(AiService.forPrompt(c.recipe))}')
           ..writeln('Mask targets available: ${aiMaskTargets(c.models).join(', ')}')
@@ -286,7 +419,13 @@ class _AgentChatState extends State<AgentChat> {
       buf
         ..writeln('Built-in looks: ${[for (final t in enginePresets()) t['name']].join(', ')}')
         ..writeln('Tool tabs: 자동, 룩, AI, 자르기, 마스크, 지우기, 빛, 색, 커브, 그레이딩, 효과')
+        ..writeln('Disabled features: ${pr.disabled.isEmpty ? 'none' : pr.disabled.join(', ')}')
         ..write(await compositionKnowledge(text));
+      final ref = s.reference;
+      if (ref != null && pr['reference']) {
+        images.add(await EngineSession.thumbnailOf(ref, size: 512));
+        buf.writeln('The user attached a reference photo (${images.length == 1 ? 'the only image' : 'the LAST image'}). Compare it with their photo when they ask "이 느낌으로".');
+      }
       if (history.isNotEmpty) {
         buf
           ..writeln('Conversation so far:')
@@ -299,10 +438,17 @@ class _AgentChatState extends State<AgentChat> {
           for (final x in (j['suggestions'] as List? ?? const []))
             if (x is String) x,
         ].take(3).toList();
-      final a = j['action'] is Map ? (j['action'] as Map).cast<String, dynamic>() : null;
+      var acts = [
+        for (final x in (j['actions'] is List ? j['actions'] as List : [j['action']]))
+          if (x is Map) x.cast<String, dynamic>(),
+      ];
+      if (!pr['multi']) acts = acts.take(1).toList();
       _add(m);
       setState(() => s.busy = false);
-      await _act(m, a, st);
+      for (final a in acts.take(5)) {
+        await _act(m, a, st);
+      }
+      if (m.steps.isNotEmpty && acts.any((a) => a['apply_now'] == true)) await m.run!();
     } catch (e) {
       _add(AgentMsg(false, '답을 받지 못했어요: $e'));
     } finally {
@@ -311,16 +457,49 @@ class _AgentChatState extends State<AgentChat> {
   }
 
   Future<void> _act(AgentMsg m, Map<String, dynamic>? a, AiSettings st) async {
+    final pr = s.prefs;
+    final query = pr['search'] && a?['query'] is String ? (a!['query'] as String).trim() : '';
     switch (a?['type']) {
       case 'edit' when c.hasPhoto:
+        final AiVariation v;
         try {
-          m.edit = AiPlan.fromJson({
+          v = AiPlan.fromJson({
             'variations': [a],
           }, max: 1).variations.first;
         } catch (_) {
           return;
         }
-        _offer(m, a!, '바로 적용하기', () async => _apply(m));
+        m.edit = v;
+        _offer(m, a!, '보정 적용', () async => _apply(v), look: true);
+      case 'erase' when c.hasPhoto && pr['erase'] && a!['points'] is List:
+        final g = GeoMap(c.recipe, (c.session?.width ?? 1).toDouble(), (c.session?.height ?? 1).toDouble());
+        final pts = [
+          for (final q in (a['points'] as List).whereType<List>().take(4))
+            if (q.length >= 2 && q[0] is num && q[1] is num) g.toSource(Offset((q[0] as num).toDouble().clamp(0, 1), (q[1] as num).toDouble().clamp(0, 1))),
+        ].map((o) => [o.dx, o.dy]).toList();
+        if (pts.isEmpty) return;
+        final what = a['what'] is String ? ' (${a['what']})' : '';
+        _offer(m, a, '지울 곳 표시하기$what', () async {
+          c.requestTab = '지우기';
+          c.touch();
+          if (c.pickReady) {
+            c.addPickPoints(pts);
+          } else {
+            await c.proposeEraseObject(pts);
+          }
+          if (mounted) setState(() => m.status = '빨갛게 표시한 곳이 맞으면 지우기 탭에서 "지우기"를 눌러 주세요. 다르면 그 탭에서 직접 고칠 수 있어요.');
+        });
+      case 'export' when c.hasPhoto && pr['export'] && exportPresets.containsKey(a!['preset']):
+        final key = a['preset'] as String;
+        _offer(m, a, '"${exportPresets[key]!.$1}"용으로 저장', () => _exportPreset(m, key));
+      case 'match_reference' when c.hasPhoto && pr['reference'] && s.reference != null:
+        final req = a!['request'] is String ? a['request'] as String : '';
+        _offer(m, a, '참고 사진 느낌으로 보정', () async {
+          await c.withBusy('${st.provider.label} · 참고 사진을 따라 보정하는 중…', () => c.runAi(settings: st, request: req, referencePath: s.reference));
+          c.requestTab = 'AI';
+          c.touch();
+          if (mounted) setState(() => m.status = 'AI 탭에 3가지를 띄웠어요. 마음에 드는 걸 고르세요.');
+        });
       case 'crop' when c.hasPhoto && a!['crop'] is List && (a['crop'] as List).length == 4:
         final crop = [for (final v in a['crop'] as List) (v as num).toDouble()];
         final angle = (a['angle'] as num?)?.toDouble();
@@ -335,7 +514,7 @@ class _AgentChatState extends State<AgentChat> {
         _offer(m, a!, '수평 맞추기', () => c.autoUpright(verticals: a['verticals'] == true));
       case 'look' when c.hasPhoto:
         final t = enginePresets().where((t) => t['name'] == a!['name']).firstOrNull;
-        if (t != null) _offer(m, a!, '"${t['name']}" 룩 입히기', () => c.applyTemplate(t));
+        if (t != null) _offer(m, a!, '"${t['name']}" 룩 입히기', () => c.applyTemplate(t), look: true);
       case 'lens' when c.hasPhoto && c.lens != null:
         final on = a!['on'] != false;
         _offer(m, a, on ? '렌즈 보정 켜기' : '렌즈 보정 끄기', () async => c.setLensCorrection(on));
@@ -358,12 +537,12 @@ class _AgentChatState extends State<AgentChat> {
         }
       case 'pick_best':
         final dir = c.path != null ? p.dirname(c.path!) : await getDirectoryPath(confirmButtonText: '이 폴더에서 고르기');
-        if (dir != null) await _pickBest(m, dir, st);
+        if (dir != null) await _pickBest(m, dir, st, query: query);
       case 'batch':
         if (c.path == null) {
           setState(() => m.text = '${m.text}\n\n먼저 기준이 될 사진을 열고 보정해 주세요.');
         } else {
-          _showFolder(m, p.dirname(c.path!));
+          await _showFolder(m, p.dirname(c.path!), query: query);
         }
       case 'variations' when c.hasPhoto:
         final req = a!['request'] is String ? a['request'] as String : '';
@@ -374,21 +553,26 @@ class _AgentChatState extends State<AgentChat> {
     }
   }
 
-  /// Show [label] as a button that runs [run]; run it right away when the user asked for it.
-  void _offer(AgentMsg m, Map<String, dynamic> a, String label, Future<void> Function() run) {
+  /// Add a step to [m]'s button (one button runs all steps in order). The caller runs it
+  /// right away when the user asked for it. A step that changes the look ([look]) gets the
+  /// AI's after-check when that is on.
+  void _offer(AgentMsg m, Map<String, dynamic> a, String label, Future<void> Function() run, {bool look = false}) {
+    m.steps.add((label, run));
+    if (look) m.changesLook = true;
     setState(() {
-      m.runLabel = label;
+      m.runLabel = m.steps.length == 1 ? label : '${m.steps.length}단계 모두 실행: ${[for (final x in m.steps) x.$1].join(' → ')}';
       m.run = () async {
-        await run();
+        for (final x in m.steps) {
+          await x.$2();
+        }
         if (mounted) setState(() => m.applied = true);
+        if (m.changesLook) await _check();
       };
     });
-    if (a['apply_now'] == true) m.run!();
   }
 
-  void _apply(AgentMsg m) {
-    final v = m.edit;
-    if (v == null || !c.hasPhoto) return;
+  void _apply(AiVariation v) {
+    if (!c.hasPhoto) return;
     c.setRecipe(v.toRecipe(c.recipe));
     if (v.absolute.keys.any((k) => k.startsWith('curve'))) {
       c.requestTab = '커브';
@@ -396,10 +580,114 @@ class _AgentChatState extends State<AgentChat> {
     }
   }
 
+  // ---------- 결과 점검 (7) ----------
+
+  static const _checkPrompt = '''
+You are a strict senior retoucher reviewing an edit in a non-destructive editor. The FIRST
+image is the photo before this edit, the SECOND is after. Look for visible problems only:
+unnatural skin (orange, grey, magenta), blown highlights, crushed shadows, a color cast that
+looks unintended, halos, overdone saturation, clarity or contrast. Taste differences are not
+problems. Reply with ONE JSON object:
+{"ok": true/false, "comment": "한국어 1-2문장: 좋아진 점 또는 문제와 고칠 방향",
+ "fix": null or {"name": "짧은 이름", "reason": "한 줄", "adjust": {...deltas...}, ...same edit keys as the editor...}}
+Only set "fix" when ok is false; keep it small (it is applied on top of the SECOND image).
+''';
+
+  /// After the agent changed the look: the AI compares before/after and flags real problems.
+  Future<void> _check() async {
+    final session = c.session;
+    if (!s.prefs['check'] || !s.prefs['photo'] || session == null || !mounted) return;
+    final st = await AiSettings.load();
+    if (st.apiKey.isEmpty) return;
+    final m = AgentMsg(false, '')..status = '결과를 다시 보는 중…';
+    _add(m);
+    try {
+      final before = await session.aiThumbnail(EditorController.withGeometryOf(c.autoBase ?? emptyRecipe(), c.recipe), size: 512);
+      final after = await session.aiThumbnail(c.recipe, size: 512);
+      final j = await AiService(st).askJson(_checkPrompt, 'Edit values now: ${jsonEncode(AiService.forPrompt(c.recipe))}', [before, after]);
+      final ok = j['ok'] != false;
+      setState(() {
+        m.status = null;
+        m.text = '결과 점검: ${j['comment'] is String ? j['comment'] : (ok ? '괜찮아 보여요.' : '')}';
+      });
+      if (!ok && j['fix'] is Map) {
+        final v = AiPlan.fromJson({
+          'variations': [j['fix']],
+        }, max: 1).variations.first;
+        m.edit = v;
+        // The fix itself is not checked again, so this can't loop.
+        setState(() {
+          m.steps.add(('고쳐서 적용', () async => _apply(v)));
+          m.runLabel = '고쳐서 적용';
+          m.run = () async {
+            _apply(v);
+            if (mounted) setState(() => m.applied = true);
+          };
+        });
+      }
+    } catch (e) {
+      setState(() {
+        m.status = null;
+        m.text = '결과 점검을 하지 못했어요: $e';
+      });
+    }
+  }
+
+  // ---------- 용도별 내보내기 (6) ----------
+
+  Future<void> _exportPreset(AgentMsg m, String key) async {
+    final session = c.session, src = c.path;
+    if (session == null || src == null) return;
+    final (label, aspect, longSide, sharpen, ext) = exportPresets[key]!;
+    final r = cloneRecipe(c.recipe);
+    if (aspect > 0) {
+      final cur = r['crop'] is List ? [for (final v in r['crop'] as List) (v as num).toDouble()] : [0.0, 0.0, 1.0, 1.0];
+      r['crop'] = aspectCrop(cur, aspect, session.width, session.height, ((r['rotate90'] as num?)?.toInt() ?? 0) % 4);
+    }
+    final settings = await ExportSettings.load()
+      ..longSide = longSide
+      ..sharpen = sharpen;
+    final quality = ext == 'jpg' ? 95 : 100;
+    var out = p.join(p.dirname(src), '${p.basenameWithoutExtension(src)}_$label.$ext');
+    for (var i = 2; File(out).existsSync(); i++) {
+      out = p.join(p.dirname(src), '${p.basenameWithoutExtension(src)}_$label ($i).$ext');
+    }
+    final ok = await c.withBusy('"$label"용으로 저장하는 중…', () async {
+      final o = await settings.forPhoto(settings.plain ? null : await settings.toEngine(quality), quality, src, session, r);
+      await session.export(r, out, jpegQuality: quality, options: o);
+      return true;
+    });
+    if (ok == true && mounted) {
+      setState(() {
+        m.status = '저장했어요 (원본과 보정은 그대로예요): $out';
+        m.kind = 'done';
+        m.outDir = p.dirname(out);
+      });
+    }
+  }
+
   // ---------- 베스트 사진 고르기 ----------
 
-  Future<void> _pickBest(AgentMsg m, String dir, AiSettings st) async {
-    final paths = folderPhotos(dir);
+  /// Photos of [paths] that match [query] (photo search: local image model, text in the
+  /// photo, memos), best first. Indexes the ones not indexed yet.
+  Future<List<String>> _search(AgentMsg m, List<String> paths, String query) async {
+    await indexPhotos(paths, (d, t) {
+      if (mounted && d < t) setState(() => m.status = '"$query" 찾을 준비 중… $d/$t');
+    }, () => !mounted);
+    final hits = await searchPhotos(query, paths);
+    return [for (final h in hits) h.path];
+  }
+
+  Future<void> _pickBest(AgentMsg m, String dir, AiSettings st, {String query = ''}) async {
+    var paths = folderPhotos(dir);
+    if (query.isNotEmpty && paths.isNotEmpty) {
+      final found = await _search(m, paths, query);
+      if (found.isEmpty) {
+        setState(() => m.status = '"$query"에 맞는 사진을 찾지 못해서 폴더 전체에서 골랐어요.');
+      } else {
+        paths = found;
+      }
+    }
     if (paths.isEmpty) {
       setState(() => m.status = '이 폴더에는 사진이 없어요.');
       return;
@@ -460,14 +748,26 @@ class _AgentChatState extends State<AgentChat> {
 
   // ---------- 같은 스타일로 여러 장 ----------
 
-  void _showFolder(AgentMsg m, String dir) {
-    final all = folderPhotos(dir).where((x) => x != c.path).toList();
+  Future<void> _showFolder(AgentMsg m, String dir, {String query = ''}) async {
+    var all = folderPhotos(dir).where((x) => x != c.path).toList();
+    var found = const <String>[];
+    if (query.isNotEmpty && all.isNotEmpty) {
+      setState(() => m.status = '"$query" 사진을 찾는 중…');
+      found = await _search(m, all, query);
+      all = [...found, ...all.where((x) => !found.contains(x))];
+    }
     setState(() {
       m.kind = 'batch';
       m.outDir = dir;
       m.photos = all;
-      m.selected.clear();
-      m.status = all.isEmpty ? '이 폴더에는 다른 사진이 없어요. "다른 폴더"를 눌러 보세요.' : '같은 스타일로 보정할 사진을 골라 주세요.';
+      m.selected
+        ..clear()
+        ..addAll(found);
+      m.status = all.isEmpty
+          ? '이 폴더에는 다른 사진이 없어요. "다른 폴더"를 눌러 보세요.'
+          : query.isEmpty
+          ? '같은 스타일로 보정할 사진을 골라 주세요.'
+          : '"$query" 사진 ${found.length}장을 찾아 미리 골라 뒀어요. 더 넣거나 빼 주세요.';
     });
   }
 
@@ -686,6 +986,7 @@ class _AgentChatState extends State<AgentChat> {
                     onPressed: s.busy ? null : () => setState(s.msgs.clear),
                     icon: const Icon(Icons.delete_outline, size: 18),
                   ),
+                IconButton(tooltip: '에이전트 설정 (기능 켜고 끄기)', onPressed: _openPrefs, icon: const Icon(Icons.settings_outlined, size: 18)),
                 IconButton(tooltip: '닫기', onPressed: widget.onClose, icon: const Icon(Icons.close, size: 18)),
               ],
             ),
@@ -729,6 +1030,30 @@ class _AgentChatState extends State<AgentChat> {
                         : _bubble(s.msgs[i]),
                   ),
           ),
+          if (s.reference != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: FutureBuilder<Uint8List>(
+                        future: _thumb(s.reference!),
+                        builder: (_, snap) => snap.hasData ? Image.memory(snap.data!, fit: BoxFit.cover) : const ColoredBox(color: Colors.white10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('참고 사진: ${p.basename(s.reference!)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: textDim)),
+                  ),
+                  IconButton(tooltip: '참고 사진 빼기', onPressed: () => setState(() => s.reference = null), icon: const Icon(Icons.close, size: 16)),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
             child: TextField(
@@ -740,6 +1065,9 @@ class _AgentChatState extends State<AgentChat> {
               textInputAction: TextInputAction.send,
               decoration: InputDecoration(
                 hintText: '무엇을 도와드릴까요?',
+                prefixIcon: s.prefs['reference']
+                    ? IconButton(tooltip: '참고 사진 붙이기 ("이 느낌으로")', icon: const Icon(Icons.attach_file, size: 18), onPressed: _attach)
+                    : null,
                 suffixIcon: IconButton(icon: const Icon(Icons.arrow_upward, size: 18), onPressed: s.busy ? null : _send),
               ),
             ),

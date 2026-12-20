@@ -52,4 +52,16 @@ void main() {
     expect(await compositionKnowledge('하늘 색 더 진하게'), '');
     expect(await compositionKnowledge('이 사진 구도 피드백 해줘'), contains('3분할'));
   });
+
+  test('export presets crop to the right pixel ratio inside the current framing', () {
+    // 6000x4000 landscape, no crop -> 4:5 portrait from the center.
+    final c = aspectCrop([0, 0, 1, 1], 4 / 5, 6000, 4000, 0);
+    expect(c[2] * 6000 / (c[3] * 4000), closeTo(0.8, 1e-9));
+    expect(c[3], closeTo(1, 1e-9));
+    expect(c[0] + c[2] / 2, closeTo(0.5, 1e-9));
+    // Turned a quarter: the frame is 4000x6000 (2:3), so 9:16 keeps the full height.
+    final t = aspectCrop([0, 0, 1, 1], 9 / 16, 6000, 4000, 1);
+    expect(t[3], closeTo(1, 1e-9));
+    expect(t[2] * 4000 / (t[3] * 6000), closeTo(9 / 16, 1e-9));
+  });
 }
