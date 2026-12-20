@@ -21,12 +21,15 @@ pub mod merge;
 pub mod ml;
 pub mod spots;
 pub mod upright;
+pub mod watermark;
 pub mod pipeline;
+pub mod photoinfo;
 pub mod polish;
 pub mod presets;
 pub mod lensprofile;
 pub mod raw_look;
 pub mod recipe;
+pub mod search;
 
 pub use pipeline::{apply, Image};
 pub use recipe::Recipe;

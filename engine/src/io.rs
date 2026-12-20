@@ -135,11 +135,22 @@ pub struct ExportOptions {
     /// Watermark width as a fraction of the photo's width.
     pub watermark_size: f32,
     pub watermark_opacity: f32,
+    /// Info frame: an opaque PNG strip (shooting info, logo) added on one side, or empty.
+    pub frame: String,
+    /// "bottom", "top", "left" or "right".
+    pub frame_side: String,
+    /// Border on the other sides, as a fraction of the photo's short side (0 = none).
+    pub frame_pad: f32,
+    /// Border color (display-encoded RGB 0..1).
+    pub frame_bg: [f32; 3],
+    /// Text hidden invisibly in the pixels (crate::watermark), or empty for none.
+    pub hidden_mark: String,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { quality: 100, long_side: 0, sharpen: 0.0, watermark: String::new(), watermark_pos: "br".into(), watermark_size: 0.2, watermark_opacity: 0.8 }
+        Self { quality: 100, long_side: 0, sharpen: 0.0, watermark: String::new(), watermark_pos: "br".into(), watermark_size: 0.2, watermark_opacity: 0.8,
+            frame: String::new(), frame_side: "bottom".into(), frame_pad: 0.0, frame_bg: [1.0; 3], hidden_mark: String::new() }
     }
 }
 
@@ -192,7 +203,51 @@ pub fn finish(img: Image, o: &ExportOptions) -> Result<Image> {
             }
         }
     }
+    if !o.frame.is_empty() {
+        img = add_frame(img, o)?;
+    }
+    // Last, so it covers the final pixels (size, frame) exactly as saved.
+    if !o.hidden_mark.trim().is_empty() {
+        crate::watermark::embed(&mut img, &o.hidden_mark);
+    }
     Ok(img)
+}
+
+/// Put the photo on a border with the info strip on one side (scaled to fit that side).
+fn add_frame(img: Image, o: &ExportOptions) -> Result<Image> {
+    let strip = image::open(&o.frame).with_context(|| format!("frame {}", o.frame))?.to_rgb32f();
+    let (w, h) = (img.width, img.height);
+    let pad = (w.min(h) as f32 * o.frame_pad.clamp(0.0, 0.5)).round() as usize;
+    let side = o.frame_side.as_str();
+    let vertical = side == "left" || side == "right";
+    let (sw, sh) = (strip.width().max(1) as f32, strip.height().max(1) as f32);
+    let (tw, th) = if vertical {
+        let e = h + 2 * pad;
+        (((sw * e as f32 / sh).round() as usize).max(1), e)
+    } else {
+        let e = w + 2 * pad;
+        (e, ((sh * e as f32 / sw).round() as usize).max(1))
+    };
+    let strip = image::imageops::resize(&strip, tw as u32, th as u32, image::imageops::FilterType::Lanczos3);
+    let (cw, ch) = if vertical { (w + 2 * pad + tw, h + 2 * pad) } else { (w + 2 * pad, h + 2 * pad + th) };
+    let bg = o.frame_bg.map(|v| v.clamp(0.0, 1.0));
+    let mut data = vec![bg; cw * ch];
+    let ((ix, iy), (sx, sy)) = match side {
+        "top" => ((pad, th + pad), (0, 0)),
+        "left" => ((tw + pad, pad), (0, 0)),
+        "right" => ((pad, pad), (w + 2 * pad, 0)),
+        _ => ((pad, pad), (0, h + 2 * pad)),
+    };
+    for y in 0..h {
+        data[(iy + y) * cw + ix..(iy + y) * cw + ix + w].copy_from_slice(&img.data[y * w..(y + 1) * w]);
+    }
+    for (x, y, p) in strip.enumerate_pixels() {
+        let (x, y) = (sx + x as usize, sy + y as usize);
+        if x < cw && y < ch {
+            data[y * cw + x] = [p[0], p[1], p[2]].map(|v| v.clamp(0.0, 1.0));
+        }
+    }
+    Ok(Image { width: cw, height: ch, data })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

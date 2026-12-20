@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "about": "사진 구도 피드백용 지식 카드. 구도를 묻거나 크롭을 부탁할 때만 AI 에이전트 프롬프트에 들어간다. 원칙은 규칙이 아니라 점검 항목이며, 사진의 의도가 우선한다.",
+  "cards": [
+    {
+      "id": "thirds",
+      "title_ko": "3분할 구도",
+      "triggers": ["3분할", "삼분할", "가운데", "중앙", "배치", "위치", "구도"],
+      "principles": [
+        "화면을 가로세로 3등분한 선이나 교차점 근처에 주제(눈, 사람, 지평선)를 두면 정가운데보다 긴장감과 여백의 방향이 생긴다.",
+        "지평선은 하늘이 주인공이면 아래 1/3, 땅·바다가 주인공이면 위 1/3 근처가 흔한 선택이다.",
+        "대칭이 주제이거나 정면 인물 사진처럼 안정감을 원할 때는 가운데 배치가 더 낫다."
+      ],
+      "crop_hint": "주제가 가운데에 애매하게 걸쳐 있으면, 주제가 1/3 선에 오도록 반대쪽을 잘라낸다.",
+      "sources": [{"title": "Rule of thirds (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Rule_of_thirds"}]
+    },
+    {
+      "id": "horizon",
+      "title_ko": "수평과 수직",
+      "triggers": ["수평", "기울", "삐뚤", "비뚤", "수직", "건물", "지평선", "바다"],
+      "principles": [
+        "바다·호수의 수평선이 1도만 기울어도 눈에 띈다. 의도한 기울기(더치 앵글)가 아니면 바로잡는다.",
+        "건물의 세로선이 위로 모이면(원근 왜곡) 세로 보정을 하거나, 아예 크게 기울여 의도로 보이게 한다.",
+        "기울기를 바로잡으면 가장자리가 잘리므로 중요한 것이 가장자리에 붙어 있지 않은지 확인한다."
+      ],
+      "crop_hint": "수평이 틀어졌으면 크롭보다 먼저 자동 수평(straighten)을 권한다.",
+      "sources": [{"title": "Dutch angle (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Dutch_angle"}]
+    },
+    {
+      "id": "leading_lines",
+      "title_ko": "유도선",
+      "triggers": ["선", "길", "시선", "유도", "깊이", "원근", "도로", "철길"],
+      "principles": [
+        "길, 난간, 강, 그림자 같은 선이 화면 가장자리에서 주제로 들어가면 시선이 자연스럽게 주제에 닿는다.",
+        "선이 주제를 지나 화면 밖으로 빠져나가면 시선도 함께 빠져나간다.",
+        "앞쪽(전경)에 선이 시작되면 깊이감이 커진다."
+      ],
+      "crop_hint": "선이 시작되는 전경을 너무 많이 자르지 않는다.",
+      "sources": [{"title": "Leading lines (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Leading_lines"}]
+    },
+    {
+      "id": "headroom_leadroom",
+      "title_ko": "머리 위 여백과 시선 방향 여백",
+      "triggers": ["인물", "사람", "얼굴", "머리", "여백", "시선", "방향", "프로필", "셀카"],
+      "principles": [
+        "머리 위 여백이 너무 많으면 인물이 가라앉아 보이고, 너무 없으면 답답하다. 눈은 보통 화면 위쪽 1/3 근처가 편하다.",
+        "인물이 보거나 움직이는 방향에 여백을 더 둔다. 반대쪽에 여백이 많으면 불안하거나 무언가에 쫓기는 느낌이 된다.",
+        "손목, 무릎, 발목 같은 관절에서 딱 자르면 어색하다. 관절 사이에서 자른다."
+      ],
+      "crop_hint": "시선 방향 반대쪽을 잘라 여백을 시선 쪽으로 옮기고, 관절에 걸린 자르기는 피한다.",
+      "sources": [
+        {"title": "Headroom (photographic framing) (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Headroom_(photographic_framing)"},
+        {"title": "Lead room (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Lead_room"}
+      ]
+    },
+    {
+      "id": "negative_space",
+      "title_ko": "여백과 단순화",
+      "triggers": ["여백", "단순", "미니멀", "복잡", "산만", "깔끔", "정리"],
+      "principles": [
+        "주제가 하나로 읽히면 좋은 사진이다. 주제와 상관없는 것이 많으면 잘라내거나 어둡게 눌러 시선을 덜 받게 한다.",
+        "넓은 빈 공간(하늘, 벽, 물)은 주제를 작게 두어도 강하게 보이게 하고 조용한 분위기를 만든다.",
+        "여백은 비어 있어야 힘이 있다. 여백 안에 작은 방해물이 있으면 지우기나 크롭으로 정리한다."
+      ],
+      "crop_hint": "주제와 무관한 가장자리 요소를 크롭으로 정리한다.",
+      "sources": [{"title": "Negative space (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Negative_space"}]
+    },
+    {
+      "id": "edges",
+      "title_ko": "가장자리 점검",
+      "triggers": ["가장자리", "모서리", "잘림", "잘린", "걸린", "방해", "튀는", "거슬"],
+      "principles": [
+        "가장자리에 반쯤 잘린 사람, 밝은 물체, 진한 색은 시선을 화면 밖으로 끌어낸다.",
+        "모서리에 닿을 듯 말 듯한 물체는 확실히 넣거나 확실히 빼는 편이 깔끔하다.",
+        "밝은 가장자리는 비네팅이나 마스크로 살짝 어둡게 하면 시선이 안으로 모인다."
+      ],
+      "crop_hint": "가장자리 방해물이 작은 면적이면 그만큼만 잘라낸다.",
+      "sources": [{"title": "Composition (visual arts) (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Composition_(visual_arts)"}]
+    },
+    {
+      "id": "framing",
+      "title_ko": "프레임 속 프레임",
+      "triggers": ["프레임", "창문", "문", "아치", "나뭇가지", "터널", "액자"],
+      "principles": [
+        "문, 창, 아치, 나뭇가지처럼 주제를 둘러싸는 전경은 시선을 가두고 깊이를 만든다.",
+        "전경 프레임은 주제보다 어둡거나 덜 선명해야 주제가 앞에 나온다."
+      ],
+      "crop_hint": "전경 프레임이 반쯤 잘리면 효과가 줄어든다. 프레임이 온전히 보이게 남긴다.",
+      "sources": [{"title": "Composition (visual arts) (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Composition_(visual_arts)"}]
+    },
+    {
+      "id": "symmetry",
+      "title_ko": "대칭과 패턴",
+      "triggers": ["대칭", "반사", "반영", "패턴", "반복", "건축", "정면"],
+      "principles": [
+        "반영(물에 비친 모습)이나 건축 정면은 가운데에 정확히 맞춘 대칭이 가장 강하다. 어설프게 어긋나면 실수처럼 보인다.",
+        "반복되는 패턴은 한 군데를 깨뜨리는 요소가 있을 때 주제가 생긴다."
+      ],
+      "crop_hint": "대칭 사진은 대칭축이 정확히 가운데 오도록 좌우를 맞춰 자른다.",
+      "sources": [{"title": "Symmetry (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Symmetry"}]
+    },
+    {
+      "id": "visual_weight",
+      "title_ko": "시각적 무게와 주제 분리",
+      "triggers": ["주제", "눈에", "강조", "돋보", "분리", "배경", "밝기", "대비"],
+      "principles": [
+        "사람의 눈은 가장 밝은 곳, 가장 선명한 곳, 대비가 큰 곳, 사람 얼굴, 따뜻하고 진한 색으로 먼저 간다.",
+        "주제가 배경보다 이런 요소를 더 가져야 한다. 배경이 더 밝거나 진하면 배경을 눌러 준다(마스크로 배경 노출·채도 낮추기).",
+        "주제와 배경의 밝기나 색이 비슷하면 경계가 묻힌다. 밝기 대비나 색 대비로 떼어 낸다."
+      ],
+      "crop_hint": "크롭으로 해결이 안 되는 무게 문제는 마스크 보정(피사체 밝게, 배경 어둡게)을 권한다.",
+      "sources": [{"title": "Composition (visual arts) (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Composition_(visual_arts)"}]
+    },
+    {
+      "id": "aspect",
+      "title_ko": "비율 고르기",
+      "triggers": ["비율", "인스타", "세로", "가로", "정사각", "4:5", "16:9", "와이드", "시네마"],
+      "principles": [
+        "인스타그램 피드는 세로 4:5가 화면을 가장 많이 차지한다. 정사각 1:1은 가운데 주제에 어울린다.",
+        "16:9나 2.39:1 같은 와이드 비율은 풍경과 영화 같은 분위기에, 세로 비율은 인물과 높은 건물에 어울린다.",
+        "비율을 바꾸면 3분할 위치도 바뀌므로 주제 위치를 다시 맞춘다."
+      ],
+      "crop_hint": "목적(인스타 4:5, 영화 느낌 와이드)에 맞춰 비율을 정하고, 그 안에서 주제를 1/3 선에 둔다.",
+      "sources": [{"title": "Aspect ratio (image) (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Aspect_ratio_(image)"}]
+    },
+    {
+      "id": "diagonals_triangles",
+      "title_ko": "대각선과 삼각 구도",
+      "triggers": ["대각선", "삼각", "역동", "움직임", "운동", "스포츠", "황금"],
+      "principles": [
+        "대각선은 수평·수직보다 역동적이다. 움직이는 주제는 대각선 방향으로 놓으면 속도감이 생긴다.",
+        "세 개의 요소(사람 셋, 산봉우리, 얼굴과 두 손)가 삼각형을 이루면 안정적이면서 시선이 돈다."
+      ],
+      "crop_hint": "대각선이 모서리에서 모서리로 이어지게 자르면 힘이 커진다.",
+      "sources": [{"title": "Composition (visual arts) (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Composition_(visual_arts)"}]
+    },
+    {
+      "id": "layers_depth",
+      "title_ko": "전경·중경·배경",
+      "triggers": ["깊이", "입체", "납작", "평면", "전경", "풍경", "층"],
+      "principles": [
+        "풍경이 납작해 보이면 전경(바위, 꽃), 중경(주제), 배경(산, 하늘)의 층이 있는지 본다.",
+        "멀어질수록 대비와 채도가 낮아지는 공기 원근이 깊이를 만든다. 디헤이즈를 너무 올리면 이 깊이가 사라진다."
+      ],
+      "crop_hint": "아래쪽 전경을 너무 잘라 층이 사라지지 않게 한다.",
+      "sources": [{"title": "Aerial perspective (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Aerial_perspective"}]
+    }
+  ]
+}

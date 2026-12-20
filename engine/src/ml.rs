@@ -7,6 +7,8 @@
 //! - depth: Depth Anything V2 small, 518², ImageNet norm, output relative inverse depth
 //! - scene: SegFormer-b0 ADE20K, 512², ImageNet norm, logits 150 x 128²
 //! - face: SegFormer face parsing (CelebAMask-HQ, 19 labels), 512², ImageNet norm
+//! - pick (tap-to-select): MobileSAM (Apache-2.0) encoder 1024² + prompt decoder (points)
+//! - search: SigLIP 2 base (multilingual image-text embeddings, int8), 224², (x - 0.5) / 0.5
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -30,6 +32,16 @@ pub const FACE: &str = "face-parsing-q.onnx";
 pub const UPSCALE: &str = "realesrgan-x4plus.onnx";
 /// Real-ESRGAN general x4v3 (BSD-3): ~14x fewer weights, much faster, a little softer.
 pub const UPSCALE_FAST: &str = "realesr-general-x4v3.onnx";
+
+/// MobileSAM (Apache-2.0, samexporter export): tap or roughly brush a thing and get its
+/// exact outline, like a phone gallery's "select object". Encoder runs once per photo.
+pub const PICK_ENCODER: &str = "mobile-sam-encoder.onnx";
+pub const PICK_DECODER: &str = "mobile-sam-decoder.onnx";
+
+/// SigLIP 2 base patch16-224 (Apache-2.0), int8: image and text towers + Gemma tokenizer.
+pub const SEARCH_VISION: &str = "siglip2-vision-int8.onnx";
+pub const SEARCH_TEXT: &str = "siglip2-text-int8.onnx";
+pub const SEARCH_TOKENIZER: &str = "siglip2-tokenizer.json";
 
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
@@ -76,9 +88,15 @@ pub fn available(name: &str) -> bool {
     s.dir.as_ref().is_some_and(|d| d.join(name).is_file())
 }
 
+/// Full path of a model file in the model folder, if it is there.
+pub fn model_path(name: &str) -> Option<PathBuf> {
+    let s = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    s.dir.as_ref().map(|d| d.join(name)).filter(|p| p.is_file())
+}
+
 /// LaMa (FFT blocks) and the quantized face parser fail on DirectML, so they run on the CPU. `ACG_ML_CPU=1` forces CPU.
 fn gpu(name: &str) -> bool {
-    name != INPAINT && name != FACE && std::env::var("ACG_ML_CPU").is_err()
+    name != INPAINT && name != FACE && name != PICK_ENCODER && name != PICK_DECODER && name != SEARCH_VISION && name != SEARCH_TEXT && std::env::var("ACG_ML_CPU").is_err()
 }
 
 /// Run a model with float inputs (in the model's input order); returns its first output.
@@ -122,6 +140,21 @@ fn run(name: &'static str, inputs: Vec<(Vec<i64>, Vec<f32>)>) -> Result<(Vec<i64
     }
     let outputs = session.run(values).map_err(|e| anyhow!("{e}"))?;
     let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
+    Ok((shape.iter().copied().collect(), data.to_vec()))
+}
+
+/// Run a model with ready-made inputs and return the output called `want` (falling back
+/// to the first output) as floats with its shape. Used by the search embeddings, whose
+/// text input is int64 and whose useful output is not the first one.
+pub(crate) fn run_output(name: &'static str, inputs: Vec<ort::session::SessionInputValue<'static>>, want: &str) -> Result<(Vec<i64>, Vec<f32>)> {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    load(&mut st, name)?;
+    let session = &mut st.sessions.iter_mut().find(|(n, _)| *n == name).unwrap().1;
+    let names: Vec<String> = session.inputs().iter().map(|o| o.name().to_string()).collect();
+    let values: Vec<_> = names.into_iter().zip(inputs).map(|(n, v)| (std::borrow::Cow::from(n), v)).collect();
+    let outputs = session.run(values).map_err(|e| anyhow!("{e}"))?;
+    let value = match outputs.get(want) { Some(v) => v, None => &outputs[0] };
+    let (shape, data) = value.try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
     Ok((shape.iter().copied().collect(), data.to_vec()))
 }
 
@@ -240,6 +273,147 @@ pub fn sky(display: &Image) -> Result<Gray> {
     let x = nchw(&resize(display, S, S), |k, v| (v - MEAN[k]) / STD[k]);
     let (_, d) = run(SKY, vec![(vec![1, 3, S as i64, S as i64], x)])?;
     Ok(Gray { w: S, h: S, data: normalized(d[..S * S].to_vec()) })
+}
+
+/// Image embedding of the photo for tap-to-select (see [`pick`]).
+#[derive(Clone, Debug)]
+pub struct PickEmbed {
+    data: Vec<f32>,
+    shape: Vec<i64>,
+    /// Size of the photo inside the model's 1024² frame (top-left aligned).
+    rw: usize,
+    rh: usize,
+}
+
+/// Run the MobileSAM encoder on a display image (any size). Slow part (~0.5 s on CPU).
+pub fn pick_embed(display: &Image) -> Result<PickEmbed> {
+    const T: usize = 1024;
+    let (w, h) = (display.width.max(1), display.height.max(1));
+    let sc = T as f32 / w.max(h) as f32;
+    let rw = ((w as f32 * sc + 0.5) as usize).clamp(1, T);
+    let rh = ((h as f32 * sc + 0.5) as usize).clamp(1, T);
+    let small = resize(display, rw, rh);
+    // Exported without preprocessing: SAM-normalized, zero-padded NCHW 1024².
+    const M: [f32; 3] = [123.675, 116.28, 103.53];
+    const SD: [f32; 3] = [58.395, 57.12, 57.375];
+    let mut x = vec![0.0f32; 3 * T * T];
+    for y in 0..rh {
+        for xx in 0..rw {
+            let p = small.data[y * rw + xx];
+            for k in 0..3 {
+                x[k * T * T + y * T + xx] = (p[k].clamp(0.0, 1.0) * 255.0 - M[k]) / SD[k];
+            }
+        }
+    }
+    let (shape, data) = match run(PICK_ENCODER, vec![(vec![1, 3, T as i64, T as i64], x)]) {
+        Ok(v) => v,
+        // Exported with preprocessing inside: raw HWC RGB 0..255 of the resized photo.
+        Err(e4) => {
+            let hwc: Vec<f32> = small.data.iter().flat_map(|p| p.map(|v| v.clamp(0.0, 1.0) * 255.0)).collect();
+            run(PICK_ENCODER, vec![(vec![rh as i64, rw as i64, 3], hwc)]).map_err(|e3| anyhow!("선택 모델 실행 실패: {e4} / {e3}"))?
+        }
+    };
+    Ok(PickEmbed { data, shape, rw, rh })
+}
+
+/// Selection of the thing at the given points (normalized photo coords, label 1 = this,
+/// 0 = not this). Returns a probability map over the whole photo (long side 1024).
+pub fn pick(emb: &PickEmbed, points: &[[f32; 3]]) -> Result<Gray> {
+    let (rw, rh) = (emb.rw, emb.rh);
+    let mut coords = Vec::with_capacity(points.len() * 2 + 2);
+    let mut labels = Vec::with_capacity(points.len() + 1);
+    for p in points {
+        coords.extend_from_slice(&[p[0].clamp(0.0, 1.0) * rw as f32, p[1].clamp(0.0, 1.0) * rh as f32]);
+        labels.push(if p[2] > 0.5 { 1.0 } else { 0.0 });
+    }
+    // SAM's padding point (no box prompt).
+    coords.extend_from_slice(&[0.0, 0.0]);
+    labels.push(-1.0);
+    let n = labels.len() as i64;
+    let inputs: Vec<(&str, Vec<i64>, Vec<f32>)> = vec![
+        ("image_embeddings", emb.shape.clone(), emb.data.clone()),
+        ("point_coords", vec![1, n, 2], coords),
+        ("point_labels", vec![1, n], labels),
+        ("mask_input", vec![1, 1, 256, 256], vec![0.0; 256 * 256]),
+        ("has_mask_input", vec![1], vec![0.0]),
+        ("orig_im_size", vec![2], vec![rh as f32, rw as f32]),
+    ];
+    let outs = run_named(PICK_DECODER, inputs)?;
+    let get = |name: &str| outs.iter().find(|(n, _, _)| n == name);
+    // Several candidates: SAM's 4-mask output is [single-mask answer, 3 guesses (part /
+    // larger part / whole)]. One tap is ambiguous, so take the guess the model trusts
+    // most; with more points the single-mask answer follows all of them (the guesses
+    // ignore extra points and can jump to a bigger area).
+    let taps = points.len();
+    let best = |k: usize| -> usize {
+        let iou = match get("iou_predictions") {
+            Some((_, _, iou)) if iou.len() >= k => iou,
+            _ => return 0,
+        };
+        let range = match (k, taps) {
+            (4, 1) => 1..4,
+            (4, _) => 0..1,
+            _ => 0..k,
+        };
+        range.max_by(|&a, &b| iou[a].total_cmp(&iou[b])).unwrap_or(0)
+    };
+    let sig = |v: f32| 1.0 / (1.0 + (-v).exp());
+    if let Some((_, shape, d)) = get("low_res_masks").filter(|(_, s, _)| s.len() == 4) {
+        // 256² logits of the padded 1024² frame: enlarge the logits (crisper than
+        // enlarging probabilities), keep the photo part.
+        let (k, lh, lw) = (shape[1] as usize, shape[2] as usize, shape[3] as usize);
+        let m = &d[best(k) * lh * lw..(best(k) + 1) * lh * lw];
+        let f = lw as f32 / 1024.0;
+        let at = |x: f32, y: f32| {
+            let x = x.clamp(0.0, (lw - 1) as f32);
+            let y = y.clamp(0.0, (lh - 1) as f32);
+            let (x0, y0) = (x as usize, y as usize);
+            let (x1, y1) = ((x0 + 1).min(lw - 1), (y0 + 1).min(lh - 1));
+            let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+            let top = m[y0 * lw + x0] + (m[y0 * lw + x1] - m[y0 * lw + x0]) * fx;
+            let bot = m[y1 * lw + x0] + (m[y1 * lw + x1] - m[y1 * lw + x0]) * fx;
+            top + (bot - top) * fy
+        };
+        let data = (0..rw * rh).map(|i| sig(at(((i % rw) as f32 + 0.5) * f - 0.5, ((i / rw) as f32 + 0.5) * f - 0.5))).collect();
+        return Ok(Gray { w: rw, h: rh, data });
+    }
+    let (_, shape, d) = get("masks").or(outs.first()).ok_or_else(|| anyhow!("선택 모델 출력이 없어요"))?;
+    let r = shape.len();
+    if r < 2 {
+        return Err(anyhow!("선택 모델 출력 모양이 이상해요: {shape:?}"));
+    }
+    let (h, w) = (shape[r - 2] as usize, shape[r - 1] as usize);
+    let k = if r >= 3 { shape[r - 3] as usize } else { 1 };
+    let b = best(k);
+    Ok(Gray { w, h, data: d[b * w * h..(b + 1) * w * h].iter().map(|&v| sig(v)).collect() })
+}
+
+/// Run a model, binding inputs by name; returns every output (name, shape, floats).
+fn run_named(name: &'static str, inputs: Vec<(&str, Vec<i64>, Vec<f32>)>) -> Result<Vec<(String, Vec<i64>, Vec<f32>)>> {
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    load(&mut st, name)?;
+    let session = &mut st.sessions.iter_mut().find(|(n, _)| *n == name).unwrap().1;
+    let names: Vec<String> = session.inputs().iter().map(|o| o.name().to_string()).collect();
+    let out_names: Vec<String> = session.outputs().iter().map(|o| o.name().to_string()).collect();
+    let mut values = Vec::new();
+    for n in &names {
+        let (_, shape, data) = inputs
+            .iter()
+            .find(|(k, _, _)| k == n)
+            .ok_or_else(|| anyhow!("{name}: 모르는 입력 {n} (입력: {names:?})"))?;
+        let t = Tensor::from_array((shape.clone(), data.clone())).map_err(|e| anyhow!("{e}"))?;
+        values.push((std::borrow::Cow::from(n.clone()), ort::session::SessionInputValue::from(t)));
+    }
+    let outputs = session.run(values).map_err(|e| anyhow!("{e}"))?;
+    let mut res = Vec::new();
+    for n in out_names {
+        if let Some(v) = outputs.get(n.as_str()) {
+            if let Ok((shape, data)) = v.try_extract_tensor::<f32>() {
+                res.push((n, shape.iter().copied().collect(), data.to_vec()));
+            }
+        }
+    }
+    Ok(res)
 }
 
 /// LaMa inpainting of a 512² display image; `mask` 1 = fill. Returns display 0..1.

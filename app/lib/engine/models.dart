@@ -31,6 +31,11 @@ const aiModels = [
       175997079, 'ab9c34c64c3d821220a2886a4a06da4642ffa14d5b30e8d5339056a089aa1d39'),
   AiModel('erase', 'lama_fp32.onnx', 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx', 'AI 지우기', 198,
       208044816, '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6'),
+  // Tap-to-select for AI erase (MobileSAM, Apache-2.0, samexporter export): encoder + decoder.
+  AiModel('pick_encoder', 'mobile-sam-encoder.onnx', '$_samexporter/mobile_sam/mobile_sam.encoder.onnx', '영역 선택 (이미지)', 27,
+      28157853, '8c1494f7dc70b61b15bc7ab8e4291804d47294d881da137b099b04c1776535dd'),
+  AiModel('pick_decoder', 'mobile-sam-decoder.onnx', '$_samexporter/mobile_sam/mobile_sam.decoder.onnx', '영역 선택 (윤곽)', 16,
+      16502895, '23c11087a0c1930d863ba37fdf0f2b0080f5a94269191f679ffd16b8415f0a38'),
   AiModel('depth', 'depth-anything-v2-small.onnx',
       'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx', '거리 인식', 95,
       99060839, 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c'),
@@ -46,7 +51,26 @@ const aiModels = [
   AiModel('upscale_fast', 'realesr-general-x4v3.onnx',
       'https://huggingface.co/jonathanst29/tinier-upscale-models/resolve/899dc1e4b22bbf1955c2f1739c085edc080cb366/realesr-general-x4v3.onnx',
       'AI 화질 빠른 모드', 5, 4866396, '924ebad6532777303582d4ce7811849b88869231a3ae7093e0f21200249df8d5'),
+  // Photo search: SigLIP 2 base (Apache-2.0), multilingual image-text embeddings, int8.
+  // Three files work together; `search` in the engine's status is true when all are here.
+  AiModel('search_vision', 'siglip2-vision-int8.onnx', '$_siglip/onnx/vision_model_quantized.onnx', '사진 검색 (이미지)', 91,
+      94553333, '5f2b401c1a4fc095702a5d45348e17ad46c4f87064085365b43c6e8eaa5c0070'),
+  AiModel('search_text', 'siglip2-text-int8.onnx', '$_siglip/onnx/text_model_quantized.onnx', '사진 검색 (글)', 271,
+      283438275, '3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400'),
+  AiModel('search_tokenizer', 'siglip2-tokenizer.json', '$_siglip/tokenizer.json', '사진 검색 (단어표)', 33,
+      34363039, 'cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322'),
 ];
+
+const _samexporter = 'https://huggingface.co/nrl-ai/samexporter-onnx-models/resolve/5050a79cd4b912dd745fff83047c4ef6fbd97be5';
+
+/// Both files of the tap-to-select model.
+const pickModelKeys = ['pick_encoder', 'pick_decoder'];
+
+const _siglip =
+    'https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad';
+
+/// The files of the local photo-search model.
+const searchModelKeys = ['search_vision', 'search_text', 'search_tokenizer'];
 
 class ModelStore {
   // shortcut: Windows-only folder (~/.acg/models); use the app's support dir on Android.

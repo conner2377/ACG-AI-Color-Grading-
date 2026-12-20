@@ -3,6 +3,7 @@
 
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
@@ -12,12 +13,14 @@ import 'package:path/path.dart' as p;
 
 import '../engine/engine.dart';
 import 'adjust_tab.dart';
+import 'agent_chat.dart';
 import 'crop.dart';
 import 'editor_controller.dart';
 import 'export_options.dart';
 import 'looks_tab.dart';
 import 'mask_tab.dart';
 import 'organizer_page.dart';
+import 'photo_info.dart';
 import 'widgets.dart';
 
 final _photoTypes = XTypeGroup(label: '사진', extensions: photoExtensions);
@@ -111,6 +114,7 @@ class _EditorPageState extends State<EditorPage> {
     if (tab == _maskTab && i != _maskTab && c.selectedMask != null) c.selectMask(null);
     // Open the AI models while the user looks at the tool (the erase model takes ~10 s).
     if (i == _eraseTab && c.models['erase'] == true) engineWarmup(2);
+    if (i == _eraseTab && c.models['pick'] == true) engineWarmup(3).then((_) => engineWarmup(4));
     if (i == _maskTab && c.models['subject'] == true) engineWarmup(0);
     setState(() => tab = i);
     if (c.cropping != (i == _cropTab)) c.setCropping(i == _cropTab);
@@ -166,6 +170,10 @@ class _EditorPageState extends State<EditorPage> {
   /// 0 = 보정 (start screen / editor), 1 = 사진 정리.
   int mode = 0;
 
+  /// AI 에이전트 chat beside the editor; the history stays when it is closed.
+  bool agentOpen = false;
+  final agent = AgentSession();
+
   void _organize() => setState(() => mode = 1);
 
   Future<void> _editFromOrganizer(String path) async {
@@ -214,11 +222,11 @@ class _EditorPageState extends State<EditorPage> {
     if (!c.hasPhoto) return;
     final settings = await ExportSettings.load();
     if (!mounted) return;
-    final choice = await showDialog<(String, int)>(context: context, builder: (_) => _ExportDialog(settings: settings));
+    final choice = await showDialog<(String, int)>(context: context, builder: (_) => _ExportDialog(settings: settings, preview: c.preview, photo: c.path));
     if (choice == null) return;
     final (ext, quality) = choice;
     await settings.save();
-    final options = settings.plain ? null : await settings.toEngine(quality);
+    var options = settings.plain ? null : await settings.toEngine(quality);
     final base = p.basenameWithoutExtension(c.path!);
     final loc = await getSaveLocation(
       suggestedName: '${base}_ACG.$ext',
@@ -228,6 +236,7 @@ class _EditorPageState extends State<EditorPage> {
     var out = loc.path;
     if (p.extension(out).isEmpty) out = '$out.$ext';
     final ok = await c.withBusy('원본 해상도로 저장하는 중…', () async {
+      options = await settings.forPhoto(options, quality, c.path!, c.session!, c.recipe);
       await c.session!.export(c.recipe, out, jpegQuality: quality, options: options);
       return true;
     });
@@ -246,7 +255,8 @@ class _EditorPageState extends State<EditorPage> {
     if (!mounted) return;
     final choice = await showDialog<(String, int, bool)>(
       context: context,
-      builder: (_) => _ExportDialog.batch(count: files.length, lookName: preset?['name'] as String?, settings: settings),
+      builder: (_) => _ExportDialog.batch(count: files.length, lookName: preset?['name'] as String? ?? '지금 보정',
+          settings: settings, preview: c.preview, photo: c.path),
     );
     if (choice == null) return;
     await settings.save();
@@ -256,7 +266,7 @@ class _EditorPageState extends State<EditorPage> {
     final options = settings.plain ? null : await settings.toEngine(quality);
     final n = await c.withBusy('여러 장 저장하는 중… 0/${files.length}', () {
       return c.batchExport([for (final f in files) f.path], dir, ext, quality,
-          perPhotoBase: perPhoto, options: options, suffix: settings.suffix, onProgress: (d) {
+          perPhotoBase: perPhoto, options: options, settings: settings, suffix: settings.suffix, onProgress: (d) {
         c.busy = '여러 장 저장하는 중… $d/${files.length}';
         c.touch();
       });
@@ -381,6 +391,9 @@ class _EditorPageState extends State<EditorPage> {
             ),
           ),
         if (c.showOriginal) const Positioned(left: 28, top: 28, child: _Tag('원본')),
+      // Shooting info (EXIF) of the photo, next to it.
+      if (c.path != null && !c.cropping && c.pickMode == null && tab != _maskTab && tab != _eraseTab)
+        Positioned(left: 20, bottom: 18, child: PhotoInfoOverlay(path: c.path!)),
       ]);
 
   // ---------------------------------------------------------------- tools
@@ -506,6 +519,7 @@ class _EditorPageState extends State<EditorPage> {
             ),
           ),
         const Spacer(),
+        if (mode == 0) _iconBtn('AI 에이전트 · 말로 부탁하기', Icons.forum_outlined, () => setState(() => agentOpen = !agentOpen), active: agentOpen),
         if (mode == 0 && wide) _iconBtn('사진 열기 (Ctrl+O)', Icons.folder_open_outlined, _open),
         if (mode == 0 && wide) _iconBtn('여러 장 합치기 (HDR·파노라마)', Icons.layers_outlined, _merge),
         if (has) ...[
@@ -625,7 +639,36 @@ class _EditorPageState extends State<EditorPage> {
                   _topBar(wide),
                   Expanded(
                     child: IndexedStack(index: mode, children: [
-                      body,
+                      // Same tree with the chat open or closed, so the editor keeps its state.
+                      Row(children: [
+                        Expanded(child: body),
+                        if (agentOpen)
+                          Container(
+                            width: wide ? 380 : 300,
+                            margin: const EdgeInsets.only(left: 8, bottom: 10, right: 8),
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16)),
+                            child: AgentChat(
+                              c: c,
+                              session: agent,
+                              onOpenPath: (path) async {
+                                setState(() => mode = 0);
+                                await _openPath(path);
+                              },
+                              onClose: () => setState(() => agentOpen = false),
+                              onCommand: (cmd) => switch (cmd) {
+                                'export' => _export(),
+                                'batch_export' => _batch(),
+                                'save_work' => _saveWork(),
+                                'saved_works' => _savedWorks(),
+                                'organize' => _organize(),
+                                'merge' => _merge(),
+                                'open' => _open(),
+                                _ => _toggleCompare(),
+                              },
+                            ),
+                          ),
+                      ]),
                       OrganizerPage(embedded: true, onEditPhoto: _editFromOrganizer),
                     ]),
                   ),
@@ -949,9 +992,11 @@ class _Tag extends StatelessWidget {
 }
 
 class _ExportDialog extends StatefulWidget {
-  const _ExportDialog({required this.settings}) : count = null, lookName = null;
-  const _ExportDialog.batch({required int this.count, this.lookName, required this.settings});
+  const _ExportDialog({required this.settings, this.preview, this.photo}) : count = null, lookName = null;
+  const _ExportDialog.batch({required int this.count, this.lookName, required this.settings, this.preview, this.photo});
   final ExportSettings settings;
+  final ui.Image? preview;
+  final String? photo;
   final int? count;
   final String? lookName;
   @override
@@ -969,7 +1014,7 @@ class _ExportDialogState extends State<_ExportDialog> {
     return AlertDialog(
       title: Text(batch ? '${widget.count}장 한꺼번에 저장' : '저장'),
       content: SizedBox(
-        width: 400,
+        width: 440,
         child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           RadioGroup<String>(
             groupValue: fmt,
@@ -992,12 +1037,12 @@ class _ExportDialogState extends State<_ExportDialog> {
               onChangeEnd: (_) {},
             ),
           const Divider(height: 18),
-          ExportOptionsForm(s: widget.settings, batch: batch),
+          ExportOptionsForm(s: widget.settings, batch: batch, preview: widget.preview, photo: widget.photo),
           if (batch && widget.lookName != null)
             SwitchListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-              title: const Text('사진마다 밝기·색온도 자동 맞춤'),
-              subtitle: Text('각 사진을 먼저 자동 보정한 뒤 "${widget.lookName}" 룩을 입혀요. 끄면 지금 값을 그대로 써요.'),
+              title: const Text('같은 스타일로 사진마다 맞춤'),
+              subtitle: Text('각 사진의 밝기·색을 먼저 맞춘 뒤 "${widget.lookName}"의 스타일을 입혀요. 사진마다 노출이 달라도 같은 느낌으로 나와요. 끄면 지금 값을 그대로 써요.'),
               value: perPhoto,
               onChanged: (v) => setState(() => perPhoto = v),
             ),

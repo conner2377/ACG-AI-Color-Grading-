@@ -118,6 +118,9 @@ pub enum Shape {
     Background,
     /// AI selection of the main thing inside a box the user drew (normalized photo coords).
     Object { x0: f32, y0: f32, x1: f32, y1: f32 },
+    /// Tap-to-select: the thing at these points (normalized photo coords u, v and label
+    /// 1 = this / 0 = not this), outlined by the local selection model.
+    Points { points: Vec<[f32; 3]> },
     /// Pixels close to a picked color (display sRGB 0..1); `range` 0 narrow .. 1 wide.
     Color { r: f32, g: f32, b: f32, #[serde(default = "half")] range: f32 },
     /// Pixels whose brightness (display 0..1) is within lo..hi, with a soft `feather` edge.
@@ -138,7 +141,7 @@ impl Shape {
     pub fn needs_ai(&self) -> bool {
         matches!(
             self,
-            Shape::Subject | Shape::Sky | Shape::Background | Shape::Object { .. } | Shape::Depth { .. } | Shape::Landscape { .. } | Shape::Person { .. }
+            Shape::Subject | Shape::Sky | Shape::Background | Shape::Object { .. } | Shape::Points { .. } | Shape::Depth { .. } | Shape::Landscape { .. } | Shape::Person { .. }
         )
     }
 
@@ -221,6 +224,8 @@ pub struct Seg {
     pub sky: Option<Gray>,
     /// Object selections: box (normalized photo coords) and the selection inside it.
     pub objects: Vec<([f32; 4], Gray)>,
+    /// Tap-to-select selections: key of the points ([`points_key`]), box, selection inside it.
+    pub picks: Vec<(String, [f32; 4], Gray)>,
     /// Nearness map (1 = closest).
     pub depth: Option<Gray>,
     /// Named part maps ("land:water", "person:hair") with the box they cover.
@@ -231,6 +236,35 @@ impl Seg {
     pub fn has_part_kind(&self, prefix: &str) -> bool {
         self.parts.iter().any(|(n, _, _)| n.starts_with(prefix))
     }
+}
+
+/// Cache key of a tap-to-select point list.
+pub fn points_key(points: &[[f32; 3]]) -> String {
+    serde_json::to_string(points).unwrap_or_default()
+}
+
+/// Cut a whole-photo selection down to the box around what it selects (a little margin),
+/// so it can be stored and sampled with [`boxed`]. None when nothing is selected.
+pub fn tight(g: &Gray, thr: f32) -> Option<([f32; 4], Gray)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for (i, &v) in g.data.iter().enumerate() {
+        if v > thr {
+            let (x, y) = (i % g.w, i / g.w);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+    }
+    if x1 == 0 {
+        return None;
+    }
+    let m = (g.w.max(g.h) / 64).max(2);
+    let (x0, y0, x1, y1) = (x0.saturating_sub(m), y0.saturating_sub(m), (x1 + m).min(g.w), (y1 + m).min(g.h));
+    let (w, h) = (x1 - x0, y1 - y0);
+    let data = (0..w * h).map(|i| g.data[(y0 + i / w) * g.w + x0 + i % w]).collect();
+    let b = [x0 as f32 / g.w as f32, y0 as f32 / g.h as f32, x1 as f32 / g.w as f32, y1 as f32 / g.h as f32];
+    Some((b, Gray { w, h, data }))
 }
 
 /// Sample a map that covers only box `b` of the photo (0 outside).
@@ -374,6 +408,13 @@ pub fn weights(
                 match seg.objects.iter().find(|(ob, _)| Some(*ob) == b) {
                     None => vec![0.0; w * h],
                     Some((b, g)) => snap((0..w * h).into_par_iter().map(|i| { let (u, v) = src_uv(i % w, i / w); boxed(b, g, u, v) }).collect()),
+                }
+            }
+            Shape::Points { points } => {
+                let key = points_key(points);
+                match seg.picks.iter().find(|(k, _, _)| *k == key) {
+                    None => vec![0.0; w * h],
+                    Some((_, b, g)) => snap((0..w * h).into_par_iter().map(|i| { let (u, v) = src_uv(i % w, i / w); boxed(b, g, u, v) }).collect()),
                 }
             }
             Shape::Landscape { part } | Shape::Person { part } => {
@@ -530,5 +571,18 @@ mod tests {
         assert!(b.at(0.3, 0.5) > 0.95);
         assert!(b.at(0.5, 0.5) < 0.05);
         assert!(b.at(0.3, 0.9) == 0.0);
+    }
+
+    #[test]
+    fn tight_crops_to_selection() {
+        let mut g = Gray { w: 100, h: 50, data: vec![0.0; 5000] };
+        for y in 10..20 { for x in 40..60 { g.data[y * 100 + x] = 1.0; } }
+        let (b, t) = tight(&g, 0.08).unwrap();
+        assert!(b[0] < 0.4 && b[0] > 0.3 && b[2] > 0.6 && b[2] < 0.7, "{b:?}");
+        assert!((boxed(&b, &t, 0.5, 0.3) - 1.0).abs() < 1e-3);
+        assert_eq!(boxed(&b, &t, 0.1, 0.1), 0.0);
+        assert!(tight(&Gray { w: 4, h: 4, data: vec![0.0; 16] }, 0.08).is_none());
+        let s: Shape = serde_json::from_str(r#"{"type":"points","points":[[0.5,0.5,1]]}"#).unwrap();
+        assert!(s.needs_ai());
     }
 }

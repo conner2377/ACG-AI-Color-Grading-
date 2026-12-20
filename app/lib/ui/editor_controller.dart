@@ -13,6 +13,7 @@ import '../engine/engine.dart';
 import '../engine/models.dart';
 import '../engine/recipe.dart';
 import 'coach.dart';
+import 'export_options.dart';
 import 'work_store.dart';
 
 Future<ui.Image> frameToImage(Frame f) {
@@ -116,23 +117,38 @@ class EditorController extends ChangeNotifier {
   /// gets its own histogram baseline and then the active built-in look at the current
   /// strength; otherwise the exact current values are reused. Returns files written.
   Future<int> batchExport(List<String> paths, String outDir, String ext, int quality,
-      {required bool perPhotoBase, void Function(int done)? onProgress, Map<String, dynamic>? options, String suffix = '_ACG'}) async {
-    final style = perPhotoBase ? activePreset : null;
+      {required bool perPhotoBase,
+      void Function(int done)? onProgress,
+      Map<String, dynamic>? options,
+      ExportSettings? settings,
+      String suffix = '_ACG'}) async {
+    final preset = perPhotoBase ? activePreset : null;
+    // Any other edit (AI, manual) carries over as its style on each photo's own baseline.
+    final mine = perPhotoBase && preset == null ? currentStyle() : null;
     final same = withGeometryOf(recipe, emptyRecipe());
     var done = 0;
     for (final p in paths) {
       final s = await EngineSession.open(p, previewSize: 1024);
       try {
         var r = same;
-        if (style != null) {
+        if (preset != null || mine != null) {
           final res = await s.autoCandidates();
           final cands = (res['candidates'] as List).cast<Map<String, dynamic>>();
           final base = cands.isEmpty ? emptyRecipe() : cands.first;
-          r = blendRecipe(base, layerRecipe(base, style), templateAmount);
+          if (preset != null) {
+            r = blendRecipe(base, layerRecipe(base, preset), templateAmount);
+          } else {
+            r = layerRecipe(base, mine!);
+            try {
+              r = ((await s.polish(r, base))['recipe'] as Map).cast<String, dynamic>();
+            } catch (_) {} // the check only refines; the styled edit is still valid
+          }
         }
         final name = p.split(RegExp(r'[\\/]')).last.replaceAll(RegExp(r'\.[^.]+$'), '');
         if (r['lens_off'] == true) await s.setLensCorrection(false);
-        await s.export(r, '$outDir${Platform.pathSeparator}$name$suffix.$ext', jpegQuality: quality, options: options);
+        // The info frame carries each photo's own shooting info.
+        final o = settings == null ? options : await settings.forPhoto(options, quality, p, s, r);
+        await s.export(r, '$outDir${Platform.pathSeparator}$name$suffix.$ext', jpegQuality: quality, options: o);
         done++;
         onProgress?.call(done);
       } finally {
@@ -141,6 +157,9 @@ class EditorController extends ChangeNotifier {
     }
     return done;
   }
+
+  /// The current edit as a style other photos can wear (see [styleOf]).
+  Map<String, dynamic> currentStyle() => styleOf(recipe, autoBase ?? emptyRecipe());
 
   /// The built-in look currently applied, if any.
   Map<String, dynamic>? get activePreset {
@@ -152,7 +171,7 @@ class EditorController extends ChangeNotifier {
   }
 
   bool get hasPhoto => session != null;
-  bool get canUndo => _hIndex > 0;
+  bool get canUndo => _hIndex > 0 || hasPick;
   bool get canRedo => _hIndex < _history.length - 1;
 
   /// Recently opened photos (most recent first).
@@ -205,6 +224,9 @@ class EditorController extends ChangeNotifier {
       maskOverlay = null;
       erasePending = null;
       erasePendingOverlay = null;
+      pickPoints = [];
+      _pickHistory.clear();
+      pickSubtract = false;
       recipe = emptyRecipe();
       // RAW files are flat without a profile; start them like a camera would.
       if (photoExtensions.skip(5).any((e) => p.toLowerCase().endsWith('.$e'))) {
@@ -348,6 +370,11 @@ class EditorController extends ChangeNotifier {
   }
 
   void undo() {
+    // While picking what to erase, undo steps back through the taps first.
+    if (hasPick) {
+      undoPickPoint();
+      return;
+    }
     if (!canUndo) return;
     _hIndex--;
     recipe = jsonDecode(_history[_hIndex]) as Map<String, dynamic>;
@@ -524,7 +551,7 @@ class EditorController extends ChangeNotifier {
   ui.Image? maskOverlay;
 
   /// Brush settings (size relative to the photo's long side).
-  double brushSize = 0.04;
+  double brushSize = 0.008;
   double brushFeather = 0.5;
   double brushFlow = 1.0;
   bool brushErase = false;
@@ -594,16 +621,35 @@ class EditorController extends ChangeNotifier {
   bool _needsAi(String type) => maskModel.containsKey(type);
 
   /// Change fields of the selected component of the selected mask.
-  void editComp(Map<String, dynamic> values, {bool commit = false}) => editMask((m) {
+  void editComp(Map<String, dynamic> values, {bool commit = false}) {
+    showMaskOverlay = true;
+    editMask((m) {
         final comps = m['components'] as List;
         if (comps.isEmpty) return;
         (comps[selectedComp.clamp(0, comps.length - 1)] as Map).addAll(values);
       }, commit: commit);
+  }
+
+  /// Change the selected mask's look (exposure, color, …): hide the red area so the
+  /// real result shows; "영역 보기" brings it back.
+  void editMaskAdjust(void Function(Map<String, dynamic> m) f) {
+    showMaskOverlay = false;
+    editMask(f);
+  }
+
+  /// Show the red area again (editing where the mask acts).
+  void revealMask() {
+    if (showMaskOverlay) return;
+    showMaskOverlay = true;
+    _scheduleRender();
+    notifyListeners();
+  }
 
   void addMask(String type) {
     final list = [...masks.map(cloneRecipe), {'name': maskTypeNames[type] ?? '마스크', 'components': [newComponent(type)], 'adjust': <String, dynamic>{}}];
     selectedMask = list.length - 1;
     selectedComp = 0;
+    showMaskOverlay = true;
     if (_needsAi(type)) busyUntilRender('AI가 ${maskTypeNames[type]}을(를) 찾는 중…');
     editGeometry((r) => r['masks'] = list, commit: true);
   }
@@ -611,6 +657,7 @@ class EditorController extends ChangeNotifier {
   void addComponent(String type, String op) {
     final i = selectedMask;
     if (i == null) return;
+    showMaskOverlay = true;
     editMask((m) => (m['components'] as List).add(newComponent(type, op: op)), commit: true);
     selectedComp = ((masks[i]['components'] as List).length - 1);
     if (_needsAi(type)) busyUntilRender('AI가 ${maskTypeNames[type]}을(를) 찾는 중…');
@@ -635,6 +682,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void selectMask(int? i) {
+    if (i != null && i != selectedMask) showMaskOverlay = true;
     selectedMask = i;
     selectedComp = 0;
     _scheduleRender();
@@ -670,6 +718,7 @@ class EditorController extends ChangeNotifier {
       comp = currentComp;
     }
     final ci = selectedComp;
+    showMaskOverlay = true;
     editMask((m) => ((m['components'] as List)[ci]['strokes'] as List).add(stroke), commit: true);
   }
 
@@ -678,6 +727,12 @@ class EditorController extends ChangeNotifier {
   /// nearby spot and match its light and color, 'clone' = exact copy from a nearby spot.
   String eraseMode = 'object';
   bool get eraseFindObject => eraseMode == 'object';
+
+  void setEraseMode(String m) {
+    if (m != 'object' && hasPick) resolvePick(false);
+    eraseMode = m;
+    notifyListeners();
+  }
 
   /// Erase layer whose heal / clone source is shown and can be dragged.
   int? selectedErase;
@@ -743,11 +798,135 @@ class EditorController extends ChangeNotifier {
   /// Move the heal / clone source of erase layer [i] (offset in photo coords).
   void setEraseSource(int i, List<double> offset) => editErase(i, (l) => l['source'] = offset);
 
-  /// The object the AI found, waiting for the user's yes: its box and the strokes.
+  /// The object the AI found, waiting for the user's yes: its box and the strokes
+  /// (box mode, older selection model).
   ({List<double> box, List<List<double>> points})? erasePending;
   ui.Image? erasePendingOverlay;
 
-  /// Find the thing the user brushed over and show it (red) before erasing.
+  /// Tap-to-select (like a phone gallery's AI erase): the points tapped so far
+  /// ([u, v, 1 = this / 0 = not this], photo coords). The outline shows on the photo.
+  List<List<double>> pickPoints = [];
+
+  /// Earlier selections (points + their outline), so "undo" goes back exactly one tap
+  /// or one stroke and shows the very outline that was there before.
+  final List<(List<List<double>>, ui.Image?)> _pickHistory = [];
+
+  /// Next tap removes from the selection instead of adding to it.
+  bool pickSubtract = false;
+  bool _picking = false;
+
+  bool get pickReady => models['pick'] == true;
+  bool get hasPick => pickPoints.isNotEmpty;
+
+  /// Add a tapped point (or a few points along a rough stroke) and outline the selection.
+  void addPickPoints(List<List<double>> uv, {bool? subtract}) {
+    if (uv.isEmpty || session == null) return;
+    if (!pickReady) {
+      error = '먼저 오른쪽 위 "한 번만 받기"로 영역 선택 모델을 받아 주세요';
+      notifyListeners();
+      return;
+    }
+    final label = (subtract ?? pickSubtract) ? 0.0 : 1.0;
+    // A first "not this" tap means nothing: start with "this".
+    final l = pickPoints.isEmpty ? 1.0 : label;
+    _pickHistory.add((pickPoints, erasePendingOverlay));
+    pickPoints = [...pickPoints, for (final p in uv) [p[0], p[1], l]];
+    notifyListeners();
+    _updatePick();
+  }
+
+  /// Rough stroke -> a handful of points spread along it.
+  static List<List<double>> strokeSamples(List<List<double>> pts, {int n = 6}) {
+    if (pts.length <= n) return pts;
+    return [for (var i = 0; i < n; i++) pts[((pts.length - 1) * i / (n - 1)).round()]];
+  }
+
+  void undoPickPoint() {
+    if (pickPoints.isEmpty) return;
+    if (_pickHistory.isEmpty) {
+      pickPoints = [];
+      erasePendingOverlay = null;
+      notifyListeners();
+      return;
+    }
+    final (pts, overlay) = _pickHistory.removeLast();
+    pickPoints = pts;
+    if (pts.isEmpty) {
+      erasePendingOverlay = null;
+    } else if (overlay != null) {
+      // Exactly what was shown before this tap; no new guess from the model.
+      erasePendingOverlay = overlay;
+    } else {
+      _updatePick();
+    }
+    notifyListeners();
+  }
+
+  /// Render the outline of the current points (the newest wins if taps come quickly).
+  Future<void> _updatePick() async {
+    final s = session;
+    if (s == null || _picking) return;
+    _picking = true;
+    final slow = erasePendingOverlay == null;
+    if (slow) _setBusy('AI가 영역을 찾는 중…');
+    try {
+      List<List<double>> done;
+      do {
+        done = pickPoints;
+        if (done.isEmpty) break;
+        final probe = cloneRecipe(recipe)
+          ..['masks'] = [
+            {
+              'components': [
+                {'type': 'points', 'points': done}
+              ],
+              'adjust': {'exposure': 0.001},
+            }
+          ];
+        final img = await frameToImage(await s.renderMask(probe, 0));
+        if (pickPoints.isNotEmpty) erasePendingOverlay = img;
+        notifyListeners();
+      } while (!identical(done, pickPoints));
+    } catch (e) {
+      error = '$e'.replaceFirst('Exception: ', '');
+      // Drop the tap that failed: back to the selection before it.
+      if (_pickHistory.isNotEmpty) {
+        final (pts, overlay) = _pickHistory.removeLast();
+        pickPoints = pts;
+        erasePendingOverlay = pts.isEmpty ? null : overlay;
+      } else {
+        pickPoints = [];
+        erasePendingOverlay = null;
+      }
+    } finally {
+      _picking = false;
+      if (slow) _setBusy(null);
+      notifyListeners();
+    }
+  }
+
+  /// Erase what is selected (true) or drop the selection (false).
+  void resolvePick(bool erase) {
+    final pts = pickPoints;
+    pickPoints = [];
+    _pickHistory.clear();
+    pickSubtract = false;
+    erasePendingOverlay = null;
+    if (erase && pts.isNotEmpty) {
+      final layer = {
+        'id': DateTime.now().microsecondsSinceEpoch.toString(),
+        'strokes': <Map<String, dynamic>>[],
+        'points': pts,
+      };
+      busyUntilRender('AI가 지우고 채우는 중…');
+      editGeometry((r) => r['erase'] = [...eraseLayers.map(cloneRecipe), layer], commit: true);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// Find the thing the user brushed over and show it (red) before erasing
+  /// (fallback when only the older subject model is installed).
   Future<void> proposeEraseObject(List<List<double>> points) async {
     final s = session;
     if (s == null || points.isEmpty) return;

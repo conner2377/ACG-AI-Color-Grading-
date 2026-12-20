@@ -90,8 +90,13 @@ class _Lib {
   late final models = _l.lookupFunction<_StrN, _StrN>('acg_models');
   late final warmup = _l.lookupFunction<Int32 Function(Uint32), int Function(int)>('acg_ml_warmup');
   late final photoThumb = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Uint32), Pointer<Utf8> Function(Pointer<Utf8>, int)>('acg_photo_thumb_b64');
+  late final photoInfo = _l.lookupFunction<_CubeN, _CubeN>('acg_photo_info');
+  late final readMark = _l.lookupFunction<_CubeN, _CubeN>('acg_read_mark');
   late final autoUpright = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>)>('acg_auto_upright');
   late final findSpots = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Void>, Float), Pointer<Utf8> Function(Pointer<Void>, double)>('acg_find_spots');
+  late final searchIndex = _l.lookupFunction<_Str2N, _Str2N>('acg_search_index');
+  late final searchQuery = _l.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>),
+      Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)>('acg_search_query');
   late final lastError = _l.lookupFunction<_StrN, _StrN>('acg_last_error');
   late final stringFree = _l.lookupFunction<_FreeN, _FreeD>('acg_string_free');
 
@@ -180,6 +185,48 @@ Future<Map<String, dynamic>> engineCullMeasure(List<String> paths, String? cache
 Future<String> enginePhotoThumb(String path, int size) => Isolate.run(() {
       final lib = _Lib();
       return using((arena) => lib.takeString(lib.photoThumb(path.toNativeUtf8(allocator: arena), size)));
+    });
+
+/// Photo search: index [paths] (image embedding + text inside the photo) into [indexDir].
+/// Photos already indexed are skipped quickly. Returns {"indexed": n, "errors": [...]}.
+Future<Map<String, dynamic>> engineSearchIndex(List<String> paths, String indexDir) => Isolate.run(() {
+      final lib = _Lib();
+      return using((arena) => jsonDecode(lib.takeString(lib.searchIndex(
+            jsonEncode(paths).toNativeUtf8(allocator: arena),
+            indexDir.toNativeUtf8(allocator: arena),
+          ))) as Map<String, dynamic>);
+    });
+
+/// Photo search: how close each photo is to [query] (local image-text model) and the text
+/// read inside it. [{"path", "sim": double?, "ocr": String, "indexed": bool}]
+Future<List<Map<String, dynamic>>> engineSearchQuery(String query, List<String> paths, String indexDir) => Isolate.run(() {
+      final lib = _Lib();
+      return using((arena) => (jsonDecode(lib.takeString(lib.searchQuery(
+            query.toNativeUtf8(allocator: arena),
+            jsonEncode(paths).toNativeUtf8(allocator: arena),
+            indexDir.toNativeUtf8(allocator: arena),
+          ))) as List)
+          .cast<Map<String, dynamic>>());
+    });
+
+final _infoCache = <String, Future<Map<String, dynamic>>>{};
+
+/// Shooting info (EXIF) of a photo file: camera, lens, exposure, date, GPS, size.
+/// Only reads the metadata, so it is quick; cached per path.
+Future<Map<String, dynamic>> enginePhotoInfo(String path) => _infoCache.putIfAbsent(
+    path,
+    () => Isolate.run(() {
+          final lib = _Lib();
+          return using((arena) => jsonDecode(lib.takeString(lib.photoInfo(path.toNativeUtf8(allocator: arena)))) as Map<String, dynamic>);
+        }).catchError((Object e) {
+          _infoCache.remove(path);
+          throw e;
+        }));
+
+/// The text hidden in a photo by ACG's invisible watermark, or null when it has none.
+Future<String?> engineReadMark(String path) => Isolate.run(() {
+      final lib = _Lib();
+      return using((arena) => (jsonDecode(lib.takeString(lib.readMark(path.toNativeUtf8(allocator: arena)))) as Map)['text'] as String?);
     });
 
 _Lib? _mainLib;

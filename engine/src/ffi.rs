@@ -35,6 +35,8 @@ pub struct Session {
     preview: Image,
     /// AI selections (subject / sky), computed the first time a mask needs them.
     seg: Option<crate::mask::Seg>,
+    /// Tap-to-select image embedding, made the first time something is tapped.
+    pick: Option<crate::ml::PickEmbed>,
     /// Filled AI-erase patches, keyed by the erase layers up to and including each one.
     patches: std::collections::HashMap<String, Option<crate::erase::Patch>>,
     /// Last rendered preview as RGBA8 (kept alive for the caller to read).
@@ -70,7 +72,7 @@ fn parse_recipe(json: *const c_char) -> Result<Recipe, String> {
 fn erase_keys(r: &Recipe) -> Vec<(String, &crate::erase::EraseLayer)> {
     let visible: Vec<&crate::erase::EraseLayer> = r.erase.iter().filter(|e| !e.hidden).collect();
     (0..visible.len())
-        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| (&e.strokes, e.object, e.source, e.heal, e.variant)).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
+        .map(|i| (serde_json::to_string(&visible[..=i].iter().map(|e| (&e.strokes, e.object, &e.points, e.source, e.heal, e.variant)).collect::<Vec<_>>()).unwrap_or_default(), visible[i]))
         .collect()
 }
 
@@ -84,6 +86,25 @@ fn object_selection(preview: &Image, b: &[f32; 4]) -> anyhow::Result<crate::mask
         crop.data.extend_from_slice(&preview.data[y * preview.width + x0..y * preview.width + x1]);
     }
     crate::ml::subject(&io::linear_to_display(&crop))
+}
+
+/// Tap-to-select selection for `points`, cached in the session (box + map inside it).
+fn pick_selection(s: &mut Session, points: &[[f32; 3]]) -> anyhow::Result<([f32; 4], crate::mask::Gray)> {
+    let key = crate::mask::points_key(points);
+    if let Some((_, b, g)) = s.seg.as_ref().and_then(|g| g.picks.iter().find(|(k, _, _)| *k == key)) {
+        return Ok((*b, g.clone()));
+    }
+    if s.pick.is_none() {
+        s.pick = Some(crate::ml::pick_embed(&io::linear_to_display(&s.preview))?);
+    }
+    let g = crate::ml::pick(s.pick.as_ref().unwrap(), points)?;
+    let (b, g) = crate::mask::tight(&g, 0.08).ok_or_else(|| anyhow::anyhow!("그 자리에서 고를 물체를 찾지 못했어요. 물체 한가운데를 눌러 보세요"))?;
+    let seg = s.seg.get_or_insert_with(Default::default);
+    if seg.picks.len() > 32 {
+        seg.picks.remove(0);
+    }
+    seg.picks.push((key, b, g.clone()));
+    Ok((b, g))
 }
 
 /// Selection that selects nothing (a model that failed on this photo).
@@ -162,6 +183,12 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
             seg.objects.push((b, g));
         }
     }
+    if crate::ml::available(crate::ml::PICK_ENCODER) && crate::ml::available(crate::ml::PICK_DECODER) {
+        let picks: Vec<Vec<[f32; 3]>> = shapes.iter().filter_map(|c| match c { Shape::Points { points } if !points.is_empty() => Some(points.clone()), _ => None }).collect();
+        for p in picks {
+            pick_selection(s, &p).map_err(|e| format!("{e:#}"))?;
+        }
+    }
     let keys = erase_keys(r);
     let mut base: Option<Image> = None;
     for (i, (key, layer)) in keys.iter().enumerate() {
@@ -178,9 +205,14 @@ fn prepare(s: &mut Session, r: &Recipe) -> Result<(), String> {
             }
             img
         });
-        let object = match layer.object {
-            Some(b) => Some((b, object_selection(&s.preview, &b).map_err(|e| format!("AI 지우기: {e:#}"))?)),
-            None => None,
+        let object = if !layer.points.is_empty() {
+            let points = layer.points.clone();
+            Some(pick_selection(s, &points).map_err(|e| format!("AI 지우기: {e:#}"))?)
+        } else {
+            match layer.object {
+                Some(b) => Some((b, object_selection(&s.preview, &b).map_err(|e| format!("AI 지우기: {e:#}"))?)),
+                None => None,
+            }
         };
         let source = layer.source.map(|o| (o, layer.heal));
         let patch = crate::erase::compute_with(src, &layer.strokes, object.as_ref().map(|(b, g)| (b, g)), source, layer.variant, &|img, m| crate::ml::inpaint(img, m))
@@ -247,7 +279,7 @@ pub unsafe extern "C" fn acg_open(path: *const c_char, preview_size: u32) -> *mu
             let full = match &lens { Some(p) => crate::lensprofile::apply(&full, p), None => full };
             let preview = full.downscale(preview_size.max(64) as usize);
             let lens_on = lens.is_some();
-            Box::into_raw(Box::new(Session { full, preview, seg: None, patches: Default::default(), rgba: Vec::new(), thumb: Vec::new(), path: path.to_string(), lens, lens_on }))
+            Box::into_raw(Box::new(Session { full, preview, seg: None, pick: None, patches: Default::default(), rgba: Vec::new(), thumb: Vec::new(), path: path.to_string(), lens, lens_on }))
         }
         Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
     }
@@ -597,6 +629,7 @@ pub unsafe extern "C" fn acg_set_lens_correction(s: *mut Session, on: u32) -> i3
     s.full = match (&s.lens, on) { (Some(p), true) => crate::lensprofile::apply(&full, p), _ => full };
     s.preview = s.full.downscale(s.preview.width.max(s.preview.height));
     s.seg = None;
+    s.pick = None;
     s.patches.clear();
     s.lens_on = on;
     0
@@ -617,7 +650,7 @@ pub unsafe extern "C" fn acg_set_model_dir(dir: *const c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn acg_ml_warmup(kind: u32) -> i32 {
     use crate::ml::*;
-    let name = match kind { 0 => SUBJECT, 1 => SKY, _ => INPAINT };
+    let name = match kind { 0 => SUBJECT, 1 => SKY, 3 => PICK_ENCODER, 4 => PICK_DECODER, _ => INPAINT };
     if !available(name) { return -1 }
     match warmup(name) { Ok(()) => 0, Err(e) => { set_error(format!("{e:#}")); -1 } }
 }
@@ -628,7 +661,10 @@ pub extern "C" fn acg_models() -> *mut c_char {
     use crate::ml::*;
     out_string(serde_json::json!({
         "subject": available(SUBJECT), "sky": available(SKY), "erase": available(INPAINT),
+        "pick_encoder": available(PICK_ENCODER), "pick_decoder": available(PICK_DECODER), "pick": available(PICK_ENCODER) && available(PICK_DECODER),
         "depth": available(DEPTH), "scene": available(SCENE), "face": available(FACE), "upscale": available(crate::ml::UPSCALE), "upscale_fast": available(crate::ml::UPSCALE_FAST),
+        "search_vision": available(SEARCH_VISION), "search_text": available(SEARCH_TEXT), "search_tokenizer": available(SEARCH_TOKENIZER),
+        "search": crate::search::model_available(), "ocr": crate::search::ocr::available(),
     }).to_string())
 }
 
@@ -654,12 +690,39 @@ pub unsafe extern "C" fn acg_render_mask(s: *mut Session, recipe_json: *const c_
     let map = crate::pipeline::source_uv(&r, s.preview.width, s.preview.height, ow, oh);
     let m = crate::mask::weights(&layer, ow, oh, (sw / l, sh / l), &map, &out.data, &c.seg);
     s.thumb.clear();
-    for v in m {
-        s.thumb.extend_from_slice(&[255, 64, 96, (v.clamp(0.0, 1.0) * 150.0) as u8]);
-    }
+    s.thumb.extend_from_slice(&mask_overlay(&m, ow, oh));
     *w = ow as u32;
     *h = oh as u32;
     s.thumb.as_ptr()
+}
+
+/// Mask weights -> premultiplied RGBA overlay: a light red tint inside and a crisp white
+/// outline along the edge, so the selected area stands out like a phone's object select.
+/// (Flutter reads raw RGBA as premultiplied: straight color with low alpha would tint the
+/// whole photo red.)
+fn mask_overlay(m: &[f32], w: usize, h: usize) -> Vec<u8> {
+    let at = |x: usize, y: usize| m[y * w + x].clamp(0.0, 1.0);
+    let mut out = Vec::with_capacity(w * h * 4);
+    let t = (w.max(h) / 500).max(1);
+    for y in 0..h {
+        for x in 0..w {
+            let v = at(x, y);
+            // Edge: inside and a neighbor (t px away) outside, at the 0.5 level.
+            let inside = v >= 0.5;
+            let edge = (x >= t && (at(x - t, y) >= 0.5) != inside)
+                || (x + t < w && (at(x + t, y) >= 0.5) != inside)
+                || (y >= t && (at(x, y - t) >= 0.5) != inside)
+                || (y + t < h && (at(x, y + t) >= 0.5) != inside);
+            if edge && inside {
+                out.extend_from_slice(&[255, 255, 255, 255]);
+            } else {
+                let a = v * 0.5;
+                let px = [255.0 * a, 64.0 * a, 96.0 * a, 255.0 * a].map(|c| (c + 0.5) as u8);
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    out
 }
 
 fn base64(data: &[u8]) -> String {
@@ -678,6 +741,20 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mask_overlay_is_clear_outside_and_outlined() {
+        // Nothing selected: fully transparent (premultiplied), no red tint over the photo.
+        assert!(mask_overlay(&[0.0; 16], 4, 4).iter().all(|&v| v == 0));
+        // A selected square gets a white edge and a light tint inside.
+        let mut m = vec![0.0f32; 100];
+        for y in 3..7 { for x in 3..7 { m[y * 10 + x] = 1.0; } }
+        let o = mask_overlay(&m, 10, 10);
+        assert_eq!(&o[(3 * 10 + 3) * 4..(3 * 10 + 3) * 4 + 4], &[255, 255, 255, 255]);
+        let c = &o[(4 * 10 + 4) * 4..(4 * 10 + 4) * 4 + 4];
+        assert!(c[3] > 0 && c[0] <= c[3] && c[1] <= c[3]);
+        assert_eq!(&o[0..4], &[0, 0, 0, 0]);
+    }
 
     #[test]
     fn base64_known() {
@@ -765,4 +842,60 @@ pub unsafe extern "C" fn acg_polish(s: *const Session, recipe_json: *const c_cha
     let stats = analysis::analyze(&s.preview);
     let (out, notes) = crate::polish::polish(&r, base.as_ref(), &s.preview, &stats);
     out_string(serde_json::json!({ "recipe": out, "notes": notes }).to_string())
+}
+
+/// Shooting info (EXIF) of a photo file as JSON (see photoinfo::PhotoInfo). Never fails:
+/// a file without EXIF still gives its name, size and format.
+/// # Safety
+/// `path` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_photo_info(path: *const c_char) -> *mut c_char {
+    let Some(p) = in_str(path) else { set_error("path: null"); return std::ptr::null_mut() };
+    out_string(serde_json::to_string(&crate::photoinfo::read(Path::new(p))).unwrap_or_else(|_| "{}".into()))
+}
+
+/// Read the invisible watermark of a photo file: {"text": "..."} when it carries an ACG mark,
+/// {"text": null} when not (or it was cropped). Null on a read error.
+/// # Safety
+/// `path` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_read_mark(path: *const c_char) -> *mut c_char {
+    let Some(p) = in_str(path) else { set_error("path: null"); return std::ptr::null_mut() };
+    match io::load_display(Path::new(p)) {
+        Ok(img) => out_string(serde_json::json!({ "text": crate::watermark::read(&io::linear_to_display(&io::from_dynamic(&img))) }).to_string()),
+        Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
+    }
+}
+
+/// Photo search: index photos (image embedding when the search model is installed, text
+/// inside the photo via Windows OCR) into `index_dir`. Already indexed photos are skipped.
+/// Returns {"indexed": n, "errors": [...]}.
+/// # Safety
+/// Strings must be valid C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_search_index(paths_json: *const c_char, index_dir: *const c_char) -> *mut c_char {
+    let paths: Vec<String> = match in_str(paths_json).map(serde_json::from_str) {
+        Some(Ok(p)) => p,
+        _ => { set_error("paths: invalid JSON"); return std::ptr::null_mut() }
+    };
+    let Some(dir) = in_str(index_dir) else { set_error("index_dir: null"); return std::ptr::null_mut() };
+    let (n, errors) = crate::search::index(&paths, Path::new(dir));
+    out_string(serde_json::json!({ "indexed": n, "errors": errors }).to_string())
+}
+
+/// Photo search: similarity of every photo in `paths_json` to `query` (local model) plus
+/// the text read inside each photo. Returns [{"path", "sim": float|null, "ocr", "indexed"}].
+/// # Safety
+/// Strings must be valid C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn acg_search_query(query: *const c_char, paths_json: *const c_char, index_dir: *const c_char) -> *mut c_char {
+    let paths: Vec<String> = match in_str(paths_json).map(serde_json::from_str) {
+        Some(Ok(p)) => p,
+        _ => { set_error("paths: invalid JSON"); return std::ptr::null_mut() }
+    };
+    let (Some(q), Some(dir)) = (in_str(query), in_str(index_dir)) else { set_error("query: null"); return std::ptr::null_mut() };
+    match crate::search::query(q, &paths, Path::new(dir)) {
+        Ok(hits) => out_string(serde_json::to_string(&hits).unwrap_or_else(|_| "[]".into())),
+        Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
+    }
 }

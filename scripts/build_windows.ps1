@@ -30,7 +30,8 @@ Pop-Location
 Step "배포 폴더 만들기"
 $release = Join-Path $root "app\build\windows\x64\runner\Release"
 $dist = Join-Path $root "dist\ACG"
-if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
+# 폴더 자체는 남기고 안만 비운다: 터미널이나 탐색기가 그 폴더를 열고 있어도 빌드가 멈추지 않게
+if (Test-Path $dist) { Get-ChildItem $dist -Force | Remove-Item -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 Copy-Item "$release\*" $dist -Recurse
 if (-not (Test-Path "$dist\photo_grade_engine.dll")) {

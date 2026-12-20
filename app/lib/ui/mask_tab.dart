@@ -117,7 +117,7 @@ class MaskPanel extends StatelessWidget {
       max: max,
       display: display,
       track: track,
-      onChanged: (v) => c.editMask((m) => (m['adjust'] ??= <String, dynamic>{})[key] = v),
+      onChanged: (v) => c.editMaskAdjust((m) => (m['adjust'] ??= <String, dynamic>{})[key] = v),
       onChangeEnd: (_) => c.commitHistory(),
     );
   }
@@ -125,7 +125,7 @@ class MaskPanel extends StatelessWidget {
   /// Color-grading wheel of the mask as two sliders (hue, strength).
   List<Widget> _wheel(String label, String key) {
     final w = ((c.currentMask?['adjust'] as Map?)?[key] as Map?) ?? const {};
-    void set(String f, double v) => c.editMask((m) {
+    void set(String f, double v) => c.editMaskAdjust((m) {
           final adj = (m['adjust'] ??= <String, dynamic>{}) as Map;
           adj[key] = {...((adj[key] as Map?) ?? const {}), f: v};
         });
@@ -312,7 +312,10 @@ class MaskPanel extends StatelessWidget {
             min: 0,
             max: 1,
             reset: 0.5,
-            onChanged: (v) => c.editMask((m) => (m['components'] as List)[c.selectedComp]['feather'] = v),
+            onChanged: (v) {
+              c.showMaskOverlay = true;
+              c.editMask((m) => (m['components'] as List)[c.selectedComp]['feather'] = v);
+            },
             onChangeEnd: (_) => c.commitHistory(),
           ),
         AdjustSlider(
@@ -322,8 +325,29 @@ class MaskPanel extends StatelessWidget {
           max: 1,
           reset: 1,
           display: (v) => '${(v * 100).round()}%',
-          onChanged: (v) => c.editMask((m) => m['amount'] = v),
+          onChanged: (v) => c.editMaskAdjust((m) => m['amount'] = v),
           onChangeEnd: (_) => c.commitHistory(),
+        ),
+        // The red area hides while you adjust, so the real result shows.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+          child: Row(children: [
+            Expanded(
+              child: PillButton(
+                label: c.showMaskOverlay ? '영역 숨기기' : '영역 보기',
+                icon: c.showMaskOverlay ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                selected: c.showMaskOverlay,
+                onTap: () => c.setMaskOverlay(!c.showMaskOverlay),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: GradientButton(label: '완료', icon: Icons.check, onPressed: () => c.selectMask(null))),
+          ]),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 2, 16, 0),
+          child: Text('값을 바꾸면 빨간 영역 표시는 자동으로 숨겨져요. "완료"를 누르면 이 마스크를 닫고 사진 전체를 봐요.',
+              style: TextStyle(color: textDim, fontSize: 11.5)),
         ),
         const PanelLabel('빛'),
         _slider('노출', 'exposure', min: -3, max: 3, display: (v) => '${v >= 0 ? '+' : ''}${v.toStringAsFixed(2)}'),
@@ -372,9 +396,9 @@ List<Widget> _brushControls(EditorController c, {required bool eraser}) => [
       AdjustSlider(
         label: '브러시 크기',
         value: c.brushSize,
-        min: 0.005,
-        max: 0.2,
-        reset: 0.04,
+        min: 0.001,
+        max: 0.05,
+        reset: 0.008,
         display: (v) => '${(v * 100).toStringAsFixed(1)}%',
         onChanged: (v) { c.brushSize = v; c.touch(); },
         onChangeEnd: (_) {},
@@ -461,7 +485,7 @@ class ErasePanel extends StatelessWidget {
     final layers = c.eraseLayers;
     final ready = c.models['erase'] == true;
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-      ModelCard(c: c, keys: const ['erase'], text: '지우기는 PC에서 돌아가는 AI 모델로 해요. 사진은 밖으로 나가지 않아요.'),
+      ModelCard(c: c, keys: const ['erase', ...pickModelKeys], text: '지우기와 "눌러서 고르기"는 PC에서 돌아가는 AI 모델로 해요. 사진은 밖으로 나가지 않아요.'),
       // Short honest note: this is the one tool that makes new pixels.
       Container(
         margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -480,30 +504,59 @@ class ErasePanel extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
         child: Row(children: [
-          Expanded(child: PillButton(label: '물건 찾아 지우기', icon: Icons.auto_awesome_outlined, selected: c.eraseMode == 'object', onTap: () { c.eraseMode = 'object'; c.touch(); })),
+          Expanded(child: PillButton(label: '눌러서 고르기', icon: Icons.touch_app_outlined, selected: c.eraseMode == 'object', onTap: () => c.setEraseMode('object'))),
           const SizedBox(width: 8),
-          Expanded(child: PillButton(label: '칠한 곳 바로', icon: Icons.brush_outlined, selected: c.eraseMode == 'brush', onTap: () { c.eraseMode = 'brush'; c.touch(); })),
+          Expanded(child: PillButton(label: '직접 칠하기', icon: Icons.brush_outlined, selected: c.eraseMode == 'brush', onTap: () => c.setEraseMode('brush'))),
         ]),
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         child: Row(children: [
-          Expanded(child: PillButton(label: '복구 브러시', icon: Icons.healing_outlined, selected: c.eraseMode == 'heal', onTap: () { c.eraseMode = 'heal'; c.touch(); })),
+          Expanded(child: PillButton(label: '복구 브러시', icon: Icons.healing_outlined, selected: c.eraseMode == 'heal', onTap: () => c.setEraseMode('heal'))),
           const SizedBox(width: 8),
-          Expanded(child: PillButton(label: '복제 브러시', icon: Icons.content_copy_outlined, selected: c.eraseMode == 'clone', onTap: () { c.eraseMode = 'clone'; c.touch(); })),
+          Expanded(child: PillButton(label: '복제 브러시', icon: Icons.content_copy_outlined, selected: c.eraseMode == 'clone', onTap: () => c.setEraseMode('clone'))),
         ]),
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         child: OutlinedButton.icon(onPressed: c.healSpots, icon: const Icon(Icons.blur_on, size: 16), label: oneLine('먼지·잡티 자동으로 찾아 지우기')),
       ),
+      if (c.eraseFindObject) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          child: Row(children: [
+            Expanded(child: PillButton(label: '영역 더하기', icon: Icons.add_circle_outline, selected: !c.pickSubtract, onTap: () { c.pickSubtract = false; c.touch(); })),
+            const SizedBox(width: 8),
+            Expanded(child: PillButton(label: '영역 빼기', icon: Icons.remove_circle_outline, selected: c.pickSubtract, onTap: () { c.pickSubtract = true; c.touch(); })),
+          ]),
+        ),
+        if (c.hasPick)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: raisedColor, borderRadius: BorderRadius.circular(12), border: Border.all(color: accent)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('표시된 영역을 지울까요?', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              const SizedBox(height: 4),
+              const Text('더 누르면 영역이 넓어지고, "영역 빼기"나 오른쪽 클릭으로 누르면 그 부분이 빠져요.',
+                  style: TextStyle(color: textDim, fontSize: 11.5, height: 1.4)),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: GradientButton(label: '지우기', icon: Icons.auto_fix_high_outlined, onPressed: () => c.resolvePick(true))),
+                const SizedBox(width: 8),
+                IconButton(tooltip: '마지막 점 취소', icon: const Icon(Icons.undo, size: 18, color: textDim), onPressed: c.undoPickPoint),
+                Expanded(child: OutlinedButton(onPressed: () => c.resolvePick(false), child: oneLine('다시 고르기'))),
+              ]),
+            ]),
+          ),
+      ],
       if (c.erasePending != null)
         Container(
           margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: raisedColor, borderRadius: BorderRadius.circular(12), border: Border.all(color: accent)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('빨갛게 표시된 것을 지울까요?', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+            const Text('표시된 것을 지울까요?', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
             const SizedBox(height: 10),
             Row(children: [
               Expanded(child: GradientButton(label: '지우기', icon: Icons.healing_outlined, onPressed: () => c.resolveEraseObject(true))),
@@ -512,8 +565,10 @@ class ErasePanel extends StatelessWidget {
             ]),
           ]),
         ),
-      const PanelLabel('브러시'),
-      ..._brushControls(c, eraser: false),
+      if (!c.eraseFindObject || !c.pickReady) ...[
+        const PanelLabel('브러시'),
+        ..._brushControls(c, eraser: false),
+      ],
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
         child: Text(
@@ -524,8 +579,10 @@ class ErasePanel extends StatelessWidget {
                     : !ready
                         ? '모델을 받으면 바로 쓸 수 있어요.'
                         : c.eraseFindObject
-                            ? '지우고 싶은 물건 위를 슥 칠하면 AI가 그 물건 전체를 찾아 보여줘요. 맞으면 "지우기"를 눌러요.'
-                            : '지우고 싶은 곳을 넉넉하게 칠하고 손을 떼면 바로 지워져요.',
+                            ? c.pickReady
+                                ? '지우고 싶은 물건을 한 번 누르거나 대충 그어 주세요. AI가 윤곽을 딱 잡아 보여줘요.'
+                                : '위에서 영역 선택 모델을 받으면 눌러서 고를 수 있어요. 지금은 물건 위를 슥 칠하면 AI가 찾아 보여줘요.'
+                            : '지우고 싶은 곳을 칠하고 손을 떼면 바로 지워져요. 작은 브러시로 가장자리까지 덮어 주세요.',
             style: const TextStyle(color: textDim, fontSize: 12)),
       ),
       if (layers.isNotEmpty) ...[
@@ -594,6 +651,9 @@ class _MaskCanvasState extends State<MaskCanvas> {
   GeoMap get _geo => GeoMap(c.recipe, (c.session?.width ?? 1).toDouble(), (c.session?.height ?? 1).toDouble());
 
   bool get _painting => widget.erase || c.currentComp?['type'] == 'brush';
+
+  /// Erase tab, "tap to select": taps and rough strokes become selection points.
+  bool get _pickMode => widget.erase && c.eraseFindObject && c.pickReady;
   /// While dragging the heal / clone source: how far it moved on screen.
   Offset? _sourceDrag;
 
@@ -701,6 +761,7 @@ class _MaskCanvasState extends State<MaskCanvas> {
 
   void _drag(String h, Offset framed, {bool commit = false}) {
     final s = _geo.toSource(framed);
+    c.showMaskOverlay = true;
     c.editMask((m) {
       final comp = (m['components'] as List)[c.selectedComp.clamp(0, (m['components'] as List).length - 1)] as Map;
       switch (h) {
@@ -736,7 +797,16 @@ class _MaskCanvasState extends State<MaskCanvas> {
       final rect = Rect.fromLTWH((box.maxWidth - iw * scale) / 2, (box.maxHeight - ih * scale) / 2, iw * scale, ih * scale);
       Offset toN(Offset p) => Offset((p.dx - rect.left) / rect.width, (p.dy - rect.top) / rect.height);
       final handles = _handles();
-      final brushPx = c.brushSize * _geo.longSideInFramedWidths * rect.width;
+      final brushPx = _pickMode ? 3.0 : c.brushSize * _geo.longSideInFramedWidths * rect.width;
+      final g0 = _geo;
+      Offset toScreen(Offset framed) => Offset(rect.left + framed.dx * rect.width, rect.top + framed.dy * rect.height);
+      final picks = _pickMode
+          ? [for (final p in c.pickPoints) (toScreen(g0.toFramed(Offset(p[0], p[1]))), p[2] > 0.5)]
+          : const <(Offset, bool)>[];
+      List<double> srcPt(Offset local) {
+        final o = g0.toSource(toN(local));
+        return [o.dx, o.dy];
+      }
 
       return MouseRegion(
         cursor: _painting || _boxing || _picking ? SystemMouseCursors.precise : SystemMouseCursors.basic,
@@ -746,6 +816,10 @@ class _MaskCanvasState extends State<MaskCanvas> {
           behavior: HitTestBehavior.opaque,
           onTapUp: (d) {
             if (_picking) _pick(toN(d.localPosition));
+            if (_pickMode) c.addPickPoints([srcPt(d.localPosition)]);
+          },
+          onSecondaryTapUp: (d) {
+            if (_pickMode) c.addPickPoints([srcPt(d.localPosition)], subtract: true);
           },
           onPanStart: (d) {
             final p = d.localPosition;
@@ -803,7 +877,9 @@ class _MaskCanvasState extends State<MaskCanvas> {
               final g = _geo;
               final pts = [for (final s in _stroke) g.toSource(s)].map((o) => [o.dx, o.dy]).toList();
               if (widget.erase) {
-                if (c.eraseMode == 'heal' || c.eraseMode == 'clone') {
+                if (_pickMode) {
+                  c.addPickPoints(EditorController.strokeSamples(pts));
+                } else if (c.eraseMode == 'heal' || c.eraseMode == 'clone') {
                   c.addRetouch(pts, heal: c.eraseMode == 'heal');
                 } else if (c.models['erase'] == true && c.eraseFindObject && c.models['subject'] == true) {
                   c.proposeEraseObject(pts);
@@ -829,7 +905,8 @@ class _MaskCanvasState extends State<MaskCanvas> {
               box: _boxStart != null ? Rect.fromPoints(_boxStart!, _boxEnd!) : null,
               stroke: _stroke,
               brushPx: brushPx,
-              hover: _painting ? _hover : null,
+              hover: _painting && !_pickMode ? _hover : null,
+              picks: picks,
               erase: widget.erase,
               source: _source(rect),
             ),
@@ -852,8 +929,11 @@ class _MaskPainter extends CustomPainter {
     required this.hover,
     required this.erase,
     this.source,
+    this.picks = const [],
   });
   final (Offset, double)? source;
+  /// Tap-to-select points on screen (true = add, false = remove).
+  final List<(Offset, bool)> picks;
   final Rect rect;
   final ui.Image? overlay;
   final Map<String, Offset> handles;
@@ -893,6 +973,12 @@ class _MaskPainter extends CustomPainter {
     final h = hover;
     if (h != null) {
       canvas.drawCircle(h, brushPx, Paint()..style = PaintingStyle.stroke..color = Colors.white70..strokeWidth = 1.2);
+    }
+    for (final (p, add) in picks) {
+      canvas.drawCircle(p, 8, Paint()..color = Colors.black45);
+      canvas.drawCircle(p, 7, Paint()..color = add ? Colors.white : const Color(0xFFFF4060));
+      canvas.drawCircle(p, 4.5, Paint()..color = add ? accent : Colors.white);
+      if (!add) canvas.drawLine(p - const Offset(3, 0), p + const Offset(3, 0), Paint()..color = const Color(0xFFFF4060)..strokeWidth = 1.8);
     }
     final src = source;
     if (src != null) {

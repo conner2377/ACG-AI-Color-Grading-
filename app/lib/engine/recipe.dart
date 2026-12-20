@@ -126,6 +126,26 @@ Map<String, dynamic> layerRecipe(Map<String, dynamic> base, Map<String, dynamic>
   return out;
 }
 
+/// The style of an edit, as a template: what [recipe] adds on top of [base] (that photo's
+/// own auto baseline). Inverse of [layerRecipe], so `layerRecipe(otherBase, styleOf(..))`
+/// gives another photo the same look on its own baseline. Geometry, masks and erase stay
+/// with the photo they were made for.
+Map<String, dynamic> styleOf(Map<String, dynamic> recipe, Map<String, dynamic> base) {
+  final out = cloneRecipe(recipe);
+  for (final k in ['angle', 'rotate90', 'flip_h', 'flip_v', 'crop', 'masks', 'erase', 'lens_off', 'camera_look', 'distortion', 'vertical', 'horizontal']) {
+    out.remove(k);
+  }
+  for (final k in recipeRanges.keys) {
+    if (!_nonAdditive.contains(k)) out[k] = getVal(recipe, k) - getVal(base, k);
+  }
+  for (var i = 0; i < 8; i++) {
+    for (final f in ['hue', 'sat', 'lum']) {
+      setNum(out, 'hsl.$i.$f', getNum(recipe, 'hsl.$i.$f') - getNum(base, 'hsl.$i.$f'));
+    }
+  }
+  return out;
+}
+
 /// Blend from [from] toward [to] by [a] (0 = from, 1 = to, up to 1.5 = exaggerated).
 /// Scalars, HSL, grading strength, curves and LUT strength all interpolate.
 Map<String, dynamic> blendRecipe(Map<String, dynamic> from, Map<String, dynamic> to, double a) {

@@ -25,6 +25,10 @@ pub struct EraseLayer {
     /// thing inside this box (normalized photo coords) is what gets erased.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object: Option<[f32; 4]>,
+    /// Tap-to-select mode: what the selection model outlines at these points (normalized
+    /// photo coords + label 1 = this / 0 = not this) is what gets erased.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f32; 3]>,
     /// Clone / heal brush: copy from this offset (normalized photo coords, added to the
     /// painted point) instead of the AI fill. `heal` also matches color and light to the
     /// surroundings (Lightroom's Heal); without it the copy is exact (Clone).

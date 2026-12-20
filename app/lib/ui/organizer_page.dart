@@ -4,6 +4,7 @@
 // Photos are shown large; the user ticks what to keep and copies (or moves) them into a
 // new, named folder. Nothing is ever deleted.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
@@ -11,8 +12,13 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../ai/ai_service.dart';
 import '../engine/engine.dart';
+import '../engine/models.dart';
+import '../search/photo_search.dart';
+import 'photo_info.dart';
 import 'sort_view.dart';
 import 'widgets.dart';
 
@@ -67,11 +73,144 @@ class _OrganizerPageState extends State<OrganizerPage> {
   int mode = 0;
   List<SortPhoto> sortPhotos = [];
 
+  // Photo search (see search/photo_search.dart).
+  final searchCtl = TextEditingController();
+  Timer? _debounce;
+
+  /// Results of the current search, best first (null = not searching).
+  List<SearchHit>? hits;
+  bool searching = false;
+
+  /// Bumped on every scan so background indexing / memo writing of an old folder stops.
+  int _gen = 0;
+  (int, int)? indexProgress;
+  (int, int)? memoProgress;
+  bool memoStop = false;
+  bool autoMemo = true;
+  String? searchNote;
+  bool searchModel = false;
+  double? modelProgress;
+
   @override
   void initState() {
     super.initState();
     final f = widget.initialFolder;
     if (f != null) WidgetsBinding.instance.addPostFrameCallback((_) => _scan(f));
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) setState(() => autoMemo = prefs.getBool(_autoMemoKey) ?? true);
+    });
+    MemoStore.load();
+  }
+
+  @override
+  void dispose() {
+    _gen++;
+    _debounce?.cancel();
+    searchCtl.dispose();
+    super.dispose();
+  }
+
+  static const _autoMemoKey = 'search.autoMemo';
+
+  List<String> get _allPaths => [for (final g in groups) for (final s in g) s.path];
+
+  /// After a scan: index the photos for search (local model + text in photos), then let
+  /// the AI write the missing memos once. All of it runs in the background.
+  Future<void> _prepareSearch() async {
+    final gen = ++_gen;
+    bool stale() => !mounted || gen != _gen;
+    final paths = _allPaths;
+    searchModel = ModelStore.status()['search'] == true;
+    try {
+      await indexPhotos(paths, (d, t) {
+        if (!stale()) setState(() => indexProgress = d < t ? (d, t) : null);
+      }, stale);
+    } catch (e) {
+      if (!stale()) setState(() => searchNote = '검색 준비 중 문제가 생겼어요: $e');
+    }
+    if (stale()) return;
+    setState(() => indexProgress = null);
+    if (hits != null) unawaited(_runSearch());
+    if (autoMemo) await _writeMemos(gen, quiet: true);
+  }
+
+  Future<void> _writeMemos(int gen, {bool quiet = false}) async {
+    bool stale() => !mounted || gen != _gen;
+    await MemoStore.load();
+    final todo = photosWithoutMemo(_allPaths);
+    if (todo.isEmpty) {
+      if (!quiet) _snack('모든 사진에 이미 메모가 있어요.');
+      return;
+    }
+    final settings = await AiSettings.load();
+    if (settings.apiKey.isEmpty) {
+      if (quiet) {
+        if (!stale()) setState(() => searchNote = 'AI 키가 없어서 메모 없이 사진 자체로만 검색해요');
+      } else {
+        _snack('AI 키가 없어요. 보정 화면의 AI 설정에서 먼저 넣어 주세요.');
+      }
+      return;
+    }
+    if (stale()) return;
+    setState(() {
+      memoStop = false;
+      searchNote = null;
+      memoProgress = (0, todo.length);
+    });
+    try {
+      await writeMemos(settings, todo, onProgress: (d, t) {
+        if (!stale()) setState(() => memoProgress = (d, t));
+      }, cancelled: () => memoStop || stale());
+      if (!stale() && hits != null) unawaited(_runSearch());
+    } catch (e) {
+      if (!stale()) setState(() => searchNote = 'AI 메모를 쓰다 멈췄어요. 다음에 폴더를 열면 이어서 써요. ($e)');
+    } finally {
+      if (!stale()) setState(() => memoProgress = null);
+    }
+  }
+
+  Future<void> _downloadSearchModel() async {
+    setState(() => modelProgress = 0);
+    try {
+      await ModelStore.download(searchModelKeys, (v, _) {
+        if (mounted) setState(() => modelProgress = v);
+      });
+      if (mounted) setState(() => searchModel = ModelStore.status()['search'] == true);
+      if (mounted && groups.isNotEmpty) unawaited(_prepareSearch());
+    } catch (e) {
+      _snack('검색 모델을 받지 못했어요: $e');
+    } finally {
+      if (mounted) setState(() => modelProgress = null);
+    }
+  }
+
+  void _onQuery(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 350), _runSearch);
+    setState(() {}); // clear button
+  }
+
+  Future<void> _runSearch() async {
+    final q = searchCtl.text.trim();
+    if (q.isEmpty) {
+      setState(() => hits = null);
+      return;
+    }
+    setState(() => searching = true);
+    try {
+      final h = await searchPhotos(q, _allPaths);
+      if (mounted && q == searchCtl.text.trim()) setState(() => hits = h);
+    } catch (e) {
+      _snack('검색하지 못했어요: $e');
+    } finally {
+      if (mounted) setState(() => searching = false);
+    }
+  }
+
+  void _clearSearch() {
+    searchCtl.clear();
+    _debounce?.cancel();
+    setState(() => hits = null);
   }
 
   int get total => groups.fold(0, (n, g) => n + g.length);
@@ -94,8 +233,13 @@ class _OrganizerPageState extends State<OrganizerPage> {
   }
 
   Future<void> _scan(String dir) async {
+    _gen++; // stop search work of the previous folder
     setState(() {
       folder = dir;
+      hits = null;
+      indexProgress = null;
+      memoProgress = null;
+      searchNote = null;
       groups = [];
       selected.clear();
       progress = '사진을 찾는 중…';
@@ -150,6 +294,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
           ..addAll([for (final g in out) for (final s in g) if (s.recommended) s.path]);
         progress = null;
       });
+      unawaited(_prepareSearch());
       if (errors.isNotEmpty) _snack('${errors.length}장은 읽지 못했어요.');
     } catch (e) {
       if (mounted) setState(() => progress = null);
@@ -244,7 +389,18 @@ class _OrganizerPageState extends State<OrganizerPage> {
     if (organize == true) await _organize();
   }
 
-  List<List<_Shot>> get _visible => switch (filter) {
+  List<List<_Shot>> get _visible {
+    final h = hits;
+    if (h != null) {
+      final byPath = {for (final g in groups) for (final s in g) s.path: s};
+      return [
+        [for (final x in h) if (byPath[x.path] != null) byPath[x.path]!]
+      ];
+    }
+    return _filtered;
+  }
+
+  List<List<_Shot>> get _filtered => switch (filter) {
         _Filter.all => groups,
         _Filter.bursts => groups.where((g) => g.length > 1).toList(),
         _Filter.picked => [
@@ -273,6 +429,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
             child: Column(children: [
               _topBar(),
               if (progress != null) LinearProgressIndicator(value: progressValue, minHeight: 2, color: accent, backgroundColor: raisedColor),
+              if (has && mode == 0) _searchBar(),
               Expanded(
                   child: !has
                       ? _empty()
@@ -300,7 +457,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
             const SizedBox(width: 8),
           Expanded(
             child: folder == null
-                ? const Text('연사 중 베스트 컷 고르기 · 남길 사진만 새 폴더로', style: TextStyle(color: textDim, fontSize: 13))
+                ? const Text('연사 중 베스트 컷 고르기 · 남길 사진만 새 폴더로 · 낱말이나 설명으로 사진 찾기', style: TextStyle(color: textDim, fontSize: 13))
                 : Row(children: [
                     const Icon(Icons.folder_outlined, size: 16, color: textDim),
                     const SizedBox(width: 6),
@@ -389,7 +546,166 @@ class _OrganizerPageState extends State<OrganizerPage> {
     );
   }
 
+  Widget _searchBar() {
+    final busy = <Widget>[];
+    void status(String text, {VoidCallback? stop}) {
+      busy.addAll([
+        const SizedBox(width: 12),
+        const ApertureSpinner(size: 13),
+        const SizedBox(width: 7),
+        Text(text, style: readout.copyWith(color: textDim, fontSize: 12)),
+        if (stop != null) TextButton(onPressed: stop, child: const Text('멈추기')),
+      ]);
+    }
+
+    final ip = indexProgress, mp = memoProgress, dp = modelProgress;
+    if (dp != null) status('검색 모델 받는 중 ${(dp * 100).round()}%');
+    if (ip != null) status('검색 준비 ${ip.$1}/${ip.$2}');
+    if (mp != null) status('AI 메모 ${mp.$1}/${mp.$2}', stop: () => setState(() => memoStop = true));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 2),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: SizedBox(
+              height: 40,
+              child: TextField(
+                controller: searchCtl,
+                onChanged: _onQuery,
+                onSubmitted: (_) => _runSearch(),
+                style: const TextStyle(fontSize: 13.5),
+                decoration: InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: fieldColor,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                  hintText: '사진 검색  ·  "구름", "노을 지는 바다", "언리얼엔진 시험 설명 이미지"',
+                  hintStyle: const TextStyle(color: textDim, fontSize: 13),
+                  prefixIcon: searching
+                      ? const Padding(padding: EdgeInsets.all(12), child: ApertureSpinner(size: 14))
+                      : const Icon(Icons.search, size: 18, color: textDim),
+                  suffixIcon: searchCtl.text.isEmpty
+                      ? null
+                      : IconButton(tooltip: '검색 지우기', onPressed: _clearSearch, icon: const Icon(Icons.close, size: 16)),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(100), borderSide: BorderSide.none),
+                  focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(100), borderSide: BorderSide(color: accent.withValues(alpha: 0.6))),
+                ),
+              ),
+            ),
+          ),
+          ...busy,
+          if (!searchModel && dp == null) ...[
+            const SizedBox(width: 10),
+            Tooltip(
+              message: '이 PC에서 돌아가는 이미지-텍스트 모델(SigLIP 2, 약 400MB)을 한 번 받아요.\n메모가 없는 사진도 "구름"처럼 찾을 수 있게 돼요. 사진은 밖으로 나가지 않아요.',
+              child: OutlinedButton.icon(
+                onPressed: _downloadSearchModel,
+                icon: const Icon(Icons.download_outlined, size: 16),
+                label: const Text('검색 모델 받기'),
+              ),
+            ),
+          ],
+          const SizedBox(width: 6),
+          PopupMenuButton<int>(
+            tooltip: 'AI 메모',
+            icon: const Icon(Icons.auto_awesome, size: 18, color: accent),
+            onSelected: (v) async {
+              if (v == 0) {
+                await _writeMemos(_gen);
+              } else {
+                final prefs = await SharedPreferences.getInstance();
+                setState(() => autoMemo = !autoMemo);
+                await prefs.setBool(_autoMemoKey, autoMemo);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 0,
+                enabled: memoProgress == null,
+                child: Text('메모 없는 사진 ${photosWithoutMemo(_allPaths).length}장, AI로 메모 쓰기'),
+              ),
+              CheckedPopupMenuItem(value: 1, checked: autoMemo, child: const Text('폴더를 열 때 AI가 자동으로 메모 쓰기')),
+            ],
+          ),
+        ]),
+        if (searchNote != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 0, 0),
+            child: Text(searchNote!, style: const TextStyle(color: textDim, fontSize: 11.5)),
+          ),
+      ]),
+    );
+  }
+
+  Map<String, List<String>> _whyCache = {};
+  List<SearchHit>? _whyFor;
+
+  /// Why a photo matched the current search ("메모 · 이미지"), empty when not searching.
+  String _why(String path) {
+    final h = hits;
+    if (h == null) return '';
+    if (!identical(h, _whyFor)) {
+      _whyFor = h;
+      _whyCache = {for (final x in h) x.path: x.why};
+    }
+    return (_whyCache[path] ?? const []).join(' · ');
+  }
+
+  Widget _results() {
+    final flat = _flat;
+    final cols = layout == 0 ? 3 : layout;
+    final burstSize = {for (final g in groups) for (final s in g) s.path: g.length};
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+        child: Row(children: [
+          Text('"${searchCtl.text.trim()}" 검색 결과 ${flat.length}장', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+          const SizedBox(width: 8),
+          Text('/ 전체 $total장', style: const TextStyle(color: textDim, fontSize: 12.5)),
+          const Spacer(),
+          TextButton.icon(onPressed: _clearSearch, icon: const Icon(Icons.close, size: 16), label: const Text('검색 끝내기')),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(100)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              for (var n = 1; n <= 4; n++) _layoutButton(n, Icons.grid_view, '한 줄에 $n장씩'),
+            ]),
+          ),
+        ]),
+      ),
+      Expanded(
+        child: flat.isEmpty
+            ? Center(
+                child: Text(
+                  searching
+                      ? '찾는 중…'
+                      : '맞는 사진이 없어요. 다른 낱말로 찾아보거나, AI 메모를 쓰고 다시 찾아보세요.',
+                  style: const TextStyle(color: textDim, fontSize: 13),
+                ),
+              )
+            : LayoutBuilder(builder: (context, box) {
+                final cellW = (box.maxWidth - 40 - (cols - 1) * 10) / cols;
+                return GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: cols <= 2 ? 3 / 2 : 1,
+                  ),
+                  itemCount: flat.length,
+                  itemBuilder: (_, i) => _tile(flat[i],
+                      height: cellW / (cols <= 2 ? 1.5 : 1), fit: cols <= 2 ? BoxFit.contain : BoxFit.cover, burst: burstSize[flat[i].path] ?? 1),
+                );
+              }),
+      ),
+    ]);
+  }
+
   Widget _list() {
+    if (hits != null) return _results();
     final vis = _visible;
     final flat = _flat;
     final burstSize = {for (final g in groups) for (final s in g) s.path: g.length};
@@ -528,7 +844,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
                     decoration: BoxDecoration(color: badge.$2, borderRadius: BorderRadius.circular(20)),
                     child: Text(badge.$1, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: badge.$3)),
                   ),
-                if (burst > 1 && layout > 0) ...[
+                if (burst > 1 && (layout > 0 || hits != null)) ...[
                   const SizedBox(width: 5),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -572,7 +888,7 @@ class _OrganizerPageState extends State<OrganizerPage> {
                     ),
                   ),
                   child: Text(
-                    [p.basename(s.path), if (s.note.isNotEmpty) s.note].join(' · '),
+                    [p.basename(s.path), if (_why(s.path).isNotEmpty) '찾은 곳: ${_why(s.path)}' else if (s.note.isNotEmpty) s.note].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11.5, color: Colors.white),
@@ -732,6 +1048,7 @@ class _ViewerState extends State<_Viewer> {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _go(-1),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => _go(1),
         const SingleActivator(LogicalKeyboardKey.space): _toggle,
+        const SingleActivator(LogicalKeyboardKey.keyI): () => PhotoInfoOverlay.expanded.value = !PhotoInfoOverlay.expanded.value,
       },
       child: Focus(
         autofocus: true,
@@ -781,6 +1098,8 @@ class _ViewerState extends State<_Viewer> {
                   ),
                 ),
                 if (on) const Positioned.fill(child: FrameCorners(color: accent, length: 26, width: 2.5, inset: 18)),
+                // Shooting info (EXIF): pill at the top left, click or press I for everything.
+                Positioned(left: 78, top: 14, child: PhotoInfoOverlay(path: s.path, openUp: false)),
                 Positioned(
                   left: 14,
                   top: 0,
