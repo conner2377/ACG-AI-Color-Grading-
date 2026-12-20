@@ -145,7 +145,7 @@ class AgentMsg {
 /// The agent's features, each one switchable in the chat's ⚙ settings (saved on this PC).
 class AgentPrefs {
   static const labels = <String, (String, String)>{
-    'photo': ('AI에 사진 미리보기 보내기', '끄면 사진 없이 보정 수치와 통계만 보고 답해요. 구도 피드백, 말로 지우기, 결과 점검은 사진이 있어야 해요. 원본 파일은 켜 둬도 보내지 않아요.'),
+    'photo': ('AI에 사진 미리보기 보내기', '끄면 에이전트는 사진을 한 장도 보내지 않아요. 보정 수치와 통계만 보고 답하고, 베스트 고르기는 PC 측정으로만 해요. 구도 피드백, 말로 지우기, 참고 사진, 스타일 여러 개, 결과 점검은 쉬어요. 켜 둬도 원본 파일은 보내지 않아요.'),
     'multi': ('여러 단계 한 번에', '"수평 맞추고 4:5로 자른 다음 필름 느낌으로"처럼 한 번에 여러 작업을 해요.'),
     'reference': ('참고 사진 따라 하기', '📎로 사진을 붙이고 "이 느낌으로"라고 하면 그 색감을 따라 보정해요.'),
     'erase': ('말로 지우기', '"오른쪽 전봇대 지워줘"라고 하면 지울 곳을 찾아 빨갛게 표시해요.'),
@@ -422,7 +422,7 @@ class _AgentChatState extends State<AgentChat> {
         ..writeln('Disabled features: ${pr.disabled.isEmpty ? 'none' : pr.disabled.join(', ')}')
         ..write(await compositionKnowledge(text));
       final ref = s.reference;
-      if (ref != null && pr['reference']) {
+      if (ref != null && pr['reference'] && pr['photo']) {
         images.add(await EngineSession.thumbnailOf(ref, size: 512));
         buf.writeln('The user attached a reference photo (${images.length == 1 ? 'the only image' : 'the LAST image'}). Compare it with their photo when they ask "이 느낌으로".');
       }
@@ -492,7 +492,7 @@ class _AgentChatState extends State<AgentChat> {
       case 'export' when c.hasPhoto && pr['export'] && exportPresets.containsKey(a!['preset']):
         final key = a['preset'] as String;
         _offer(m, a, '"${exportPresets[key]!.$1}"용으로 저장', () => _exportPreset(m, key));
-      case 'match_reference' when c.hasPhoto && pr['reference'] && s.reference != null:
+      case 'match_reference' when c.hasPhoto && pr['reference'] && pr['photo'] && s.reference != null:
         final req = a!['request'] is String ? a['request'] as String : '';
         _offer(m, a, '참고 사진 느낌으로 보정', () async {
           await c.withBusy('${st.provider.label} · 참고 사진을 따라 보정하는 중…', () => c.runAi(settings: st, request: req, referencePath: s.reference));
@@ -544,7 +544,7 @@ class _AgentChatState extends State<AgentChat> {
         } else {
           await _showFolder(m, p.dirname(c.path!), query: query);
         }
-      case 'variations' when c.hasPhoto:
+      case 'variations' when c.hasPhoto && pr['photo']:
         final req = a!['request'] is String ? a['request'] as String : '';
         await c.withBusy('${st.provider.label} · 스타일 3가지를 만드는 중…', () => c.runAi(settings: st, request: req));
         c.requestTab = 'AI';
@@ -716,7 +716,8 @@ Only set "fix" when ok is false; keep it small (it is applied on top of the SECO
     var order = [for (final x in ranked.take(8)) x['path'] as String];
     if (order.isEmpty) order = paths.take(8).toList();
     var why = '흔들림 없이 선명하고 노출이 고른 사진이에요.';
-    if (order.length > 1) {
+    // Photos go to the AI only when the user allows it; otherwise the engine's ranking stands.
+    if (order.length > 1 && s.prefs['photo']) {
       setState(() => m.status = 'AI가 후보 ${order.length}장 중에서 고르는 중…');
       try {
         final imgs = [for (final x in order) await enginePhotoThumb(x, 512)];
