@@ -91,10 +91,13 @@ class CoachStep {
 }
 
 class CoachPlan {
-  CoachPlan(this.summary, this.steps, this.tip);
+  CoachPlan(this.summary, this.steps, this.tip, {this.concept = ''});
   final String summary;
   final List<CoachStep> steps;
   final String tip;
+
+  /// The idea behind the answer (why these controls), so the user learns the principle.
+  final String concept;
 
   /// Parse and validate the model's answer (unknown keys dropped, values clamped).
   factory CoachPlan.fromJson(Map<String, dynamic> j) {
@@ -115,7 +118,8 @@ class CoachPlan {
       ));
       if (steps.length == 5) break;
     }
-    return CoachPlan(j['summary'] is String ? j['summary'] as String : '', steps, j['tip'] is String ? j['tip'] as String : '');
+    String str(String k) => j[k] is String ? j[k] as String : '';
+    return CoachPlan(str('summary'), steps, str('tip'), concept: str('concept'));
   }
 }
 
@@ -128,6 +132,7 @@ edit the photo yourself: the user will drag the sliders.
 Reply with ONE JSON object and nothing else:
 {
   "summary": "한국어 1-2문장: 사진에서 본 것과, 원하는 걸 하려면 무엇을 하면 되는지 쉬운 말로",
+  "concept": "한국어 2-3문장: 이 답의 원리. 왜 하필 이 슬라이더인지, 비슷한 슬라이더와 무엇이 다른지 (예: 노출은 전체를, 하이라이트는 밝은 곳만 움직여서 …)",
   "steps": [
     {"key": "highlights", "value": -0.4, "why": "한국어 한 문장, 전문용어 없이: 이걸 움직이면 무엇이 어떻게 바뀌는지"},
     {"mask": "sky", "mask_name": "하늘", "key": "exposure", "value": -0.3, "why": "..."}
@@ -143,4 +148,12 @@ Reply with ONE JSON object and nothing else:
   targets listed as available, plus top, bottom, center. Mask keys: exposure, contrast,
   highlights, shadows, temperature, tint, vibrance, saturation, texture, clarity, dehaze.
 - Explain like to a friend who has never edited a photo. No jargon without explaining it.
+- The goal is that the user LEARNS. "why" says what changes on screen when they drag it and
+  why this control rather than another. "concept" teaches the principle they can reuse next time.
+- If the user asks a general question ("하이라이트랑 흰색 계열 차이가 뭐야?"), answer it in
+  "summary" and "concept"; steps may be empty or show where to try it on this photo.
+- Earlier turns of the conversation may be given. Follow up on them naturally.
+- If the user says they moved the sliders themselves and asks you to check, compare the
+  current slider values (and the image) with what you suggested: praise what works, say
+  plainly what is too much or too little and why, and give steps only for what to fix.
 ''';

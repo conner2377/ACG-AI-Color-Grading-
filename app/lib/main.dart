@@ -33,18 +33,17 @@ ThemeData buildTheme(String? fontFamily) {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       titleTextStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: Colors.white),
     ),
-    // Spotify-style filter pills: graphite when off, white with dark text when on.
+    // Filter pills: graphite when off, deep lavender with white text when on. (A white
+    // pill relied on a state-dependent label color that Material merges away, so the
+    // selected label came out white on white.)
     chipTheme: ChipThemeData(
       backgroundColor: cardColor,
-      selectedColor: Colors.white,
-      checkmarkColor: onAccent,
+      selectedColor: selectedFill,
+      checkmarkColor: accent,
       side: BorderSide.none,
       shape: const StadiumBorder(),
-      labelStyle: WidgetStateTextStyle.resolveWith((s) => TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: s.contains(WidgetState.selected) ? onAccent : Colors.white,
-          )),
+      labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
+      secondaryLabelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: const Color(0xFF1C1C1E),
@@ -83,8 +82,9 @@ ThemeData buildTheme(String? fontFamily) {
       style: ButtonStyle(
         shape: const WidgetStatePropertyAll(pill),
         side: const WidgetStatePropertyAll(BorderSide(color: borderColor)),
-        backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : fieldColor),
-        foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? onAccent : textDim),
+        backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? selectedFill : fieldColor),
+        foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : textDim),
+        iconColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? accent : textDim),
         textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
       ),
     ),

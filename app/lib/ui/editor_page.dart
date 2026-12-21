@@ -1,6 +1,7 @@
 // Editor shell: top bar, photo viewer (with before/after split and crop overlay),
 // and a right-hand panel with one tab per tool, selected from a vertical rail.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -17,6 +18,8 @@ import 'agent_chat.dart';
 import 'crop.dart';
 import 'editor_controller.dart';
 import 'export_options.dart';
+import 'info_frame.dart';
+import 'learn_tab.dart';
 import 'looks_tab.dart';
 import 'mask_tab.dart';
 import 'organizer_page.dart';
@@ -42,6 +45,7 @@ const _tools = <_Tool>[
   ('자동', Icons.auto_fix_high, '자동 보정', '사진을 분석해 기본 보정과 어울리는 룩을 골라요'),
   ('룩', Icons.filter_vintage_outlined, '룩', 'LUT처럼 확실한 색감, 사진에 맞춰 세기를 자동 조절'),
   ('AI', Icons.auto_awesome_outlined, 'AI 보정', 'AI가 사진을 분석해 직접 보정해요 · 말로 부탁해도 돼요'),
+  ('배우기', Icons.school_outlined, 'AI와 함께 배우며 보정', '어떤 값을 얼마나, 왜 만지는지 AI가 알려주고 직접 움직이며 배워요'),
   ('자르기', Icons.crop_rotate, '자르기 · 회전', '비율, 수평, 90° 회전, 반전'),
   ('마스크', Icons.layers_outlined, '부분 보정', '피사체·하늘·배경을 따로, 그라디언트·브러시로 원하는 곳만'),
   ('지우기', Icons.healing_outlined, 'AI 지우기', '지우고 싶은 곳을 칠하면 AI가 자연스럽게 채워요'),
@@ -51,9 +55,9 @@ const _tools = <_Tool>[
   ('그레이딩', Icons.contrast, '컬러 그레이딩', '섀도우 · 미드톤 · 하이라이트 색'),
   ('효과', Icons.grain, '효과', '디테일 · 노이즈 · 필름 · 렌즈'),
 ];
-const _cropTab = 3;
-const _maskTab = 4;
-const _eraseTab = 5;
+const _cropTab = 4;
+const _maskTab = 5;
+const _eraseTab = 6;
 
 class _EditorPageState extends State<EditorPage> {
   final c = EditorController();
@@ -170,8 +174,47 @@ class _EditorPageState extends State<EditorPage> {
   /// 0 = 보정 (start screen / editor), 1 = 사진 정리.
   int mode = 0;
 
-  /// AI 에이전트 chat beside the editor; the history stays when it is closed.
+  /// AI 에이전트 chat beside the editor; the history stays when it is closed. Open by
+  /// default on wide windows so it is the first thing people see.
   bool agentOpen = false;
+  bool _agentDefaulted = false;
+
+  /// Editor shows the photo as it will be exported (info frame, ratio, watermark).
+  bool frameView = false;
+  ExportSettings? _frameSettings;
+  PhotoInfo? _frameInfo;
+  String? _frameInfoPath;
+  ui.Image? _frameLogo;
+
+  Future<void> _loadFrameView() async {
+    final st = await ExportSettings.load();
+    final path = c.path;
+    PhotoInfo? info = _frameInfoPath == path ? _frameInfo : null;
+    if (path != null && info == null) info = await PhotoInfo.load(path).catchError((_) => null);
+    final logo = info != null && st.frame.logo ? await FrameLogos.load(info.brand, dark: frameStyleById(st.frame.style)?.dark ?? false) : null;
+    if (!mounted) return;
+    setState(() {
+      _frameSettings = st;
+      _frameInfo = info;
+      _frameInfoPath = path;
+      _frameLogo = logo;
+    });
+  }
+
+  Future<void> _toggleFrameView() async {
+    if (frameView) {
+      setState(() => frameView = false);
+      return;
+    }
+    await _loadFrameView();
+    if (!mounted) return;
+    setState(() => frameView = true);
+    final st = _frameSettings;
+    if (st != null && !st.frame.on && st.canvasAspect == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('정보 프레임·비율이 꺼져 있어요. 내보내기 창에서 프레임 스타일이나 인스타 비율을 고르면 여기에도 바로 보여요.')));
+    }
+  }
   final agent = AgentSession();
 
   void _organize() => setState(() => mode = 1);
@@ -240,8 +283,19 @@ class _EditorPageState extends State<EditorPage> {
       await c.session!.export(c.recipe, out, jpegQuality: quality, options: options);
       return true;
     });
+    if (frameView) unawaited(_loadFrameView());
     if (ok == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('저장했어요: $out')));
+      // Read the hidden signature back from the saved file, so the user knows it is in.
+      String note = '';
+      if (settings.hiddenUsed) {
+        final t = await engineReadMark(out).catchError((_) => null);
+        note = t != null ? ' · 숨은 서명 확인됨 ($t)' : ' · 숨은 서명을 읽지 못했어요';
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('저장했어요: $out$note'),
+        action: settings.hiddenUsed ? SnackBarAction(label: '서명 보기', onPressed: () => showMarkChecker(context, path: out)) : null,
+      ));
     }
   }
 
@@ -317,6 +371,20 @@ class _EditorPageState extends State<EditorPage> {
         Positioned.fill(child: picture),
         Positioned.fill(child: MaskCanvas(c: c, image: img, erase: tab == _eraseTab)),
       ]);
+    }
+    final fs = _frameSettings;
+    if (frameView && fs != null && !c.showOriginal) {
+      return Center(
+        child: OutputPreview(
+          image: img,
+          info: _frameInfoPath == c.path ? _frameInfo : null,
+          o: fs.frame,
+          logo: _frameLogo,
+          canvasAspect: fs.canvasAspect,
+          watermark: fs.watermark,
+          watermarkPos: fs.watermarkPos,
+        ),
+      );
     }
     final before = c.original;
     if (c.compareSplit && before != null && c.preview != null) {
@@ -402,13 +470,14 @@ class _EditorPageState extends State<EditorPage> {
         0 => AutoPanel(c),
         1 => LooksPanel(c),
         2 => AiPanel(c),
-        3 => CropPanel(c),
-        4 => MaskPanel(c),
-        5 => ErasePanel(c),
-        6 => LightPanel(c),
-        7 => ColorPanel(c),
-        8 => CurvePanel(c),
-        9 => GradingPanel(c),
+        3 => LearnPanel(c),
+        4 => CropPanel(c),
+        5 => MaskPanel(c),
+        6 => ErasePanel(c),
+        7 => LightPanel(c),
+        8 => ColorPanel(c),
+        9 => CurvePanel(c),
+        10 => GradingPanel(c),
         _ => EffectsPanel(c),
       };
 
@@ -431,7 +500,7 @@ class _EditorPageState extends State<EditorPage> {
         color: bgColor,
         child: Material(type: MaterialType.transparency, child: ListView(padding: const EdgeInsets.symmetric(vertical: 10), children: [
           for (var i = 0; i < _tools.length; i++) ...[
-            if (i == 3 || i == 6) const Divider(height: 14, indent: 22, endIndent: 22, color: borderColor),
+            if (i == _cropTab || i == _eraseTab + 1) const Divider(height: 14, indent: 22, endIndent: 22, color: borderColor),
             _RailItem(tool: _tools[i], selected: tab == i, onTap: () => _setTab(i)),
           ],
         ])),
@@ -519,14 +588,19 @@ class _EditorPageState extends State<EditorPage> {
             ),
           ),
         const Spacer(),
-        if (mode == 0) _iconBtn('AI 에이전트 · 말로 부탁하기', Icons.forum_outlined, () => setState(() => agentOpen = !agentOpen), active: agentOpen),
+        if (mode == 0) ...[
+          _AgentButton(open: agentOpen, wide: wide, onTap: () => setState(() => agentOpen = !agentOpen)),
+          const SizedBox(width: 6),
+        ],
         if (mode == 0 && wide) _iconBtn('사진 열기 (Ctrl+O)', Icons.folder_open_outlined, _open),
         if (mode == 0 && wide) _iconBtn('여러 장 합치기 (HDR·파노라마)', Icons.layers_outlined, _merge),
+        if (mode == 0 && wide) _iconBtn('숨은 서명 확인 (사진 고르기)', Icons.fingerprint, () => showMarkChecker(context)),
         if (has) ...[
           _iconBtn('되돌리기 (Ctrl+Z)', Icons.undo, c.canUndo ? c.undo : null),
           if (wide) _iconBtn('다시 하기 (Ctrl+Y)', Icons.redo, c.canRedo ? c.redo : null),
           if (wide) _iconBtn('처음으로', Icons.restart_alt, c.reset),
           _iconBtn('전후 비교 (\\)', Icons.compare, _toggleCompare, active: c.compareSplit),
+          _iconBtn('정보 프레임·비율 보기 (저장될 모습)', Icons.crop_portrait, _toggleFrameView, active: frameView),
           _iconBtn('날아간 곳·뭉개진 곳 표시', Icons.warning_amber_rounded, c.toggleClipWarning, active: c.clipWarning),
           if (wide) ...[
             _iconBtn('작업 저장 (Ctrl+S)', Icons.bookmark_add_outlined, _saveWork),
@@ -559,6 +633,10 @@ class _EditorPageState extends State<EditorPage> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final has = c.hasPhoto;
+    if (!_agentDefaulted) {
+      _agentDefaulted = true;
+      agentOpen = MediaQuery.sizeOf(context).width >= 1200;
+    }
 
     final Widget body;
     if (!has) {
@@ -675,6 +753,53 @@ class _EditorPageState extends State<EditorPage> {
                 ]),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The AI 에이전트 entry in the top bar: a labeled lavender-outlined pill with a sparkle,
+/// so it reads as the app's assistant at a glance instead of one more icon.
+class _AgentButton extends StatefulWidget {
+  const _AgentButton({required this.open, required this.wide, required this.onTap});
+  final bool open;
+  final bool wide;
+  final VoidCallback onTap;
+  @override
+  State<_AgentButton> createState() => _AgentButtonState();
+}
+
+class _AgentButtonState extends State<_AgentButton> {
+  bool hover = false;
+  @override
+  Widget build(BuildContext context) {
+    final open = widget.open;
+    return Tooltip(
+      message: open ? 'AI 에이전트 닫기' : 'AI 에이전트 · 말로 부탁하면 보정·자르기·내보내기까지 해 줘요',
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => hover = true),
+        onExit: (_) => setState(() => hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: EdgeInsets.symmetric(horizontal: widget.wide ? 14 : 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: open ? selectedFill : (hover ? accentDim : Colors.transparent),
+              borderRadius: BorderRadius.circular(100),
+              border: Border.all(color: open || hover ? accent : accent.withValues(alpha: 0.55), width: 1.2),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.auto_awesome, size: 16, color: accent),
+              if (widget.wide) ...[
+                const SizedBox(width: 7),
+                const Text('AI 에이전트', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white)),
+              ],
+            ]),
           ),
         ),
       ),

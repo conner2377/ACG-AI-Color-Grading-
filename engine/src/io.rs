@@ -80,9 +80,18 @@ pub fn decode_raw(path: &Path) -> Result<DynamicImage> {
 /// Any supported photo as a display-encoded (sRGB) image, for thumbnails and analysis.
 pub fn load_display(path: &Path) -> Result<DynamicImage> {
     if is_raw(path) {
-        let mut img = decode_raw(path)?.into_rgb32f();
-        img.par_chunks_mut(3).for_each(|p| p.iter_mut().for_each(|v| *v = linear_to_srgb(v.clamp(0.0, 1.0))));
-        return Ok(DynamicImage::ImageRgb32F(img));
+        // As the editor opens it: under the camera look (the camera's own JPEG rendering),
+        // so thumbnails match the photo instead of the flat, darker development.
+        let rgb = decode_raw(path)?.into_rgb32f();
+        let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+        let lin = Image { width: w, height: h, data: rgb.as_raw().chunks(3).map(|p| [p[0], p[1], p[2]]).collect() };
+        let r = match crate::raw_look::camera_look(path, &lin) {
+            Some(l) => crate::recipe::Recipe { profile: "camera".into(), camera_look: Some(l), ..Default::default() },
+            None => crate::recipe::Recipe { profile: "standard".into(), ..Default::default() },
+        };
+        let out = crate::pipeline::apply(&r, &lin);
+        let buf = image::Rgb32FImage::from_raw(w as u32, h as u32, out.data.iter().flatten().copied().collect()).context("RAW size")?;
+        return Ok(DynamicImage::ImageRgb32F(buf));
     }
     let mut decoder = ImageReader::open(path)
         .with_context(|| format!("open {}", path.display()))?
@@ -145,12 +154,15 @@ pub struct ExportOptions {
     pub frame_bg: [f32; 3],
     /// Text hidden invisibly in the pixels (crate::watermark), or empty for none.
     pub hidden_mark: String,
+    /// Final canvas shape (width / height, e.g. 0.8 for Instagram 4:5), or 0 to keep the
+    /// shape. The photo (with its frame) is centered on a border of `frame_bg`, never cropped.
+    pub canvas_aspect: f32,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
         Self { quality: 100, long_side: 0, sharpen: 0.0, watermark: String::new(), watermark_pos: "br".into(), watermark_size: 0.2, watermark_opacity: 0.8,
-            frame: String::new(), frame_side: "bottom".into(), frame_pad: 0.0, frame_bg: [1.0; 3], hidden_mark: String::new() }
+            frame: String::new(), frame_side: "bottom".into(), frame_pad: 0.0, frame_bg: [1.0; 3], hidden_mark: String::new(), canvas_aspect: 0.0 }
     }
 }
 
@@ -206,11 +218,31 @@ pub fn finish(img: Image, o: &ExportOptions) -> Result<Image> {
     if !o.frame.is_empty() {
         img = add_frame(img, o)?;
     }
+    if o.canvas_aspect > 0.0 {
+        img = fit_canvas(img, o.canvas_aspect, o.frame_bg);
+    }
     // Last, so it covers the final pixels (size, frame) exactly as saved.
     if !o.hidden_mark.trim().is_empty() {
         crate::watermark::embed(&mut img, &o.hidden_mark);
     }
     Ok(img)
+}
+
+/// Center `img` on a `bg` canvas of shape `aspect` (w/h), padding only (nothing is cut).
+pub fn fit_canvas(img: Image, aspect: f32, bg: [f32; 3]) -> Image {
+    let (w, h) = (img.width, img.height);
+    let a = aspect.clamp(0.2, 5.0);
+    let (cw, ch) = if (w as f32 / h as f32) > a { (w, ((w as f32 / a).round() as usize).max(h)) } else { (((h as f32 * a).round() as usize).max(w), h) };
+    if cw == w && ch == h {
+        return img;
+    }
+    let bg = bg.map(|v| v.clamp(0.0, 1.0));
+    let mut data = vec![bg; cw * ch];
+    let (ox, oy) = ((cw - w) / 2, (ch - h) / 2);
+    for y in 0..h {
+        data[(oy + y) * cw + ox..(oy + y) * cw + ox + w].copy_from_slice(&img.data[y * w..(y + 1) * w]);
+    }
+    Image { width: cw, height: ch, data }
 }
 
 /// Put the photo on a border with the info strip on one side (scaled to fit that side).
@@ -328,6 +360,15 @@ fn bytemuck_cast(v: &[u16]) -> &[u8] {
 #[cfg(test)]
 mod export_tests {
     use super::*;
+
+    #[test]
+    fn canvas_pads_to_insta_ratio() {
+        let img = Image { width: 300, height: 200, data: vec![[0.0; 3]; 300 * 200] };
+        let out = fit_canvas(img, 0.8, [1.0; 3]);
+        assert_eq!((out.width, out.height), (300, 375));
+        assert_eq!(out.data[0], [1.0; 3]);
+        assert_eq!(out.data[187 * 300 + 150], [0.0; 3]);
+    }
 
     #[test]
     fn finish_resizes_and_stamps() {

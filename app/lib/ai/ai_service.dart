@@ -181,14 +181,24 @@ How a professional finishes a photo (follow this):
   yourself for this photo. Skin rules always win over style rules.
 - Skin of every tone sits on the same hue line; people differ in lightness and saturation.
   Never lighten, darken, desaturate or re-hue a person's skin toward some other tone.
+- Keep the light of the FIRST image unless the request asks for a darker mood: midtones
+  (statistics p50) should end up about as bright as the baseline, and textures in the
+  mid and dark tones (wood grain, foliage, fabric) must stay readable. A RAW opens under
+  its camera's own look, which already has contrast: don't add more by reflex. A soft,
+  light, airy or low-contrast result is a valid, often better, choice; "more contrast"
+  is not the same as "better".
 - Before answering, picture the result: would a professional retoucher sign it? If it would
-  look overdone, muddy, flat or color-cast, reduce it.
+  look overdone, too dark, muddy or color-cast, reduce it.
 ''';
 
 const _refinePrompt = '''
 Look again. The FIRST image is the photo before editing (baseline), the SECOND is the
 current edit. If the user gives a FOLLOW-UP request, change the current edit to satisfy it
-while keeping everything else they already liked. Without one, compare against the original
+while keeping everything else they already liked. A follow-up is a targeted fix on a
+result the user mostly likes ("여기서 초록색만 강하게", "하늘만 파랗게"): change ONLY the
+controls that the request is about (e.g. hsl green saturation, or a sky mask), leave every
+other value exactly as it is (adjust deltas 0, hsl/grade/curves omitted), and when it names
+one part of the photo, use a mask on that part rather than a global change. Without one, compare against the original
 request and fix what is still off (too strong, too weak, color cast, clipped highlights,
 muddy shadows, unnatural skin). Return the same JSON
 format with EXACTLY 1 variation whose "adjust" values are DELTAS on top of the SECOND image,

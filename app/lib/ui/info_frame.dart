@@ -437,3 +437,92 @@ class _FramePainter extends CustomPainter {
   @override
   bool shouldRepaint(_FramePainter old) => true;
 }
+
+/// The whole exported picture as it will be saved: the photo (with the text watermark),
+/// the info frame when one is chosen, and the border that pads it to [canvasAspect]
+/// (e.g. 4:5 for an Instagram feed post). Used by the export dialog and the editor's
+/// "frame view", so what you see is what gets saved.
+class OutputPreview extends StatelessWidget {
+  const OutputPreview({super.key, required this.image, this.info, required this.o, this.logo, this.canvasAspect = 0, this.watermark = '', this.watermarkPos = 'br'});
+  final ui.Image image;
+  final PhotoInfo? info;
+  final FrameOptions o;
+  final ui.Image? logo;
+  final double canvasAspect;
+  final String watermark;
+  final String watermarkPos;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = info == null ? null : frameStyleById(o.style);
+    final w = image.width.toDouble(), h = image.height.toDouble();
+    final g = style == null ? null : frameGeometry(style, o, w, h);
+    final fw = g == null ? w : (o.vertical ? w + 2 * g.pad + g.thick : w + 2 * g.pad);
+    final fh = g == null ? h : (o.vertical ? h + 2 * g.pad : h + 2 * g.pad + g.thick);
+    final a = canvasAspect > 0 ? canvasAspect : fw / fh;
+    final (cw, ch) = fw / fh > a ? (fw, fw / a) : (fh * a, fh);
+    return AspectRatio(
+      aspectRatio: cw / ch,
+      child: CustomPaint(painter: _OutputPainter(this, style, g, fw, fh, cw, ch)),
+    );
+  }
+}
+
+class _OutputPainter extends CustomPainter {
+  _OutputPainter(this.p, this.style, this.g, this.fw, this.fh, this.cw, this.ch);
+  final OutputPreview p;
+  final FrameStyle? style;
+  final ({double edge, double thick, double pad})? g;
+  final double fw, fh, cw, ch;
+
+  @override
+  void paint(Canvas c, Size size) {
+    final k = size.width / cw;
+    c.save();
+    c.scale(k);
+    c.drawRect(Rect.fromLTWH(0, 0, cw, ch), Paint()..color = style?.bg ?? Colors.white);
+    c.translate((cw - fw) / 2, (ch - fh) / 2);
+    final w = p.image.width.toDouble(), h = p.image.height.toDouble();
+    final g = this.g;
+    final (ix, iy, sx, sy) = g == null
+        ? (0.0, 0.0, 0.0, 0.0)
+        : switch (p.o.side) {
+            'top' => (g.pad, g.thick + g.pad, 0.0, 0.0),
+            'left' => (g.thick + g.pad, g.pad, 0.0, 0.0),
+            'right' => (g.pad, g.pad, w + 2 * g.pad, 0.0),
+            _ => (g.pad, g.pad, 0.0, h + 2 * g.pad),
+          };
+    paintImage(canvas: c, rect: Rect.fromLTWH(ix, iy, w, h), image: p.image, filterQuality: FilterQuality.medium);
+    final text = p.watermark.trim();
+    if (text.isNotEmpty) {
+      // Same size rule as the export (ExportSettings.toEngine): width ∝ text length.
+      final tw = w * (0.025 * text.length).clamp(0.12, 0.45);
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: const TextStyle(color: Color(0xD9FFFFFF), fontSize: 96, fontWeight: FontWeight.w600, shadows: [Shadow(blurRadius: 8, color: Colors.black54)])),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final s = tw / tp.width;
+      final th = tp.height * s, m = math.min(w, h) * 0.03;
+      final (x, y) = switch (p.watermarkPos) {
+        'bl' => (m, h - th - m),
+        'tr' => (w - tw - m, m),
+        'tl' => (m, m),
+        'c' => ((w - tw) / 2, (h - th) / 2),
+        _ => (w - tw - m, h - th - m),
+      };
+      c.save();
+      c.translate(ix + x, iy + y);
+      c.scale(s);
+      tp.paint(c, Offset.zero);
+      c.restore();
+    }
+    if (style != null && g != null && p.info != null) {
+      c.translate(sx, sy);
+      paintInfoStrip(c, p.o.vertical ? Size(g.thick, g.edge) : Size(g.edge, g.thick), p.info!, style!, p.o, p.logo);
+    }
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OutputPainter old) => true;
+}

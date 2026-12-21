@@ -46,6 +46,27 @@ pub struct Session {
     /// The lens found in the lens database, and whether its correction is applied.
     lens: Option<crate::lensprofile::Profile>,
     lens_on: bool,
+    /// A RAW file's "camera" profile (the look of its own JPEG), measured once at open.
+    look: Option<crate::recipe::CameraLook>,
+    /// The preview as the photo first appears (RAW: under its opening profile), back in
+    /// linear light. Statistics are measured on this, so automatic edits start from what
+    /// the user actually sees, not from the flat, ~1.5 stops darker RAW development.
+    view: Image,
+}
+
+/// The preview as it opens: a RAW under its camera look (or the standard profile when the
+/// file has no preview), anything else as is.
+fn opening_view(preview: &Image, raw: bool, look: &Option<crate::recipe::CameraLook>) -> Image {
+    if !raw {
+        return preview.clone();
+    }
+    let r = match look {
+        Some(l) => Recipe { profile: "camera".into(), camera_look: Some(l.clone()), ..Default::default() },
+        None => Recipe { profile: "standard".into(), ..Default::default() },
+    };
+    let mut v = crate::pipeline::apply(&r, preview);
+    v.data.iter_mut().for_each(|c| *c = c.map(crate::color::srgb_to_linear));
+    v
 }
 
 fn to_rgba(img: &Image, out: &mut Vec<u8>) {
@@ -274,12 +295,17 @@ pub unsafe extern "C" fn acg_open(path: *const c_char, preview_size: u32) -> *mu
     let Some(path) = in_str(path) else { set_error("invalid path"); return std::ptr::null_mut() };
     match io::load(path) {
         Ok(full) => {
-            // Lens correction is on by default, like a camera's own JPEG.
+            // Lens correction is on by default for RAW, like a camera's own JPEG. A JPEG/PNG
+            // from a camera is already corrected in-camera, so it opens untouched (on demand
+            // only): correcting it again brightened the corners of the "original".
+            let raw = io::is_raw(Path::new(path));
             let lens = crate::lensprofile::read_shot(Path::new(path)).and_then(|s| crate::lensprofile::find(&s));
-            let full = match &lens { Some(p) => crate::lensprofile::apply(&full, p), None => full };
+            let lens_on = raw && lens.is_some();
+            let full = match (&lens, lens_on) { (Some(p), true) => crate::lensprofile::apply(&full, p), _ => full };
             let preview = full.downscale(preview_size.max(64) as usize);
-            let lens_on = lens.is_some();
-            Box::into_raw(Box::new(Session { full, preview, seg: None, pick: None, patches: Default::default(), rgba: Vec::new(), thumb: Vec::new(), path: path.to_string(), lens, lens_on }))
+            let look = if raw { crate::raw_look::camera_look(Path::new(path), &full) } else { None };
+            let view = opening_view(&preview, raw, &look);
+            Box::into_raw(Box::new(Session { full, preview, seg: None, pick: None, patches: Default::default(), rgba: Vec::new(), thumb: Vec::new(), path: path.to_string(), lens, lens_on, look, view }))
         }
         Err(e) => { set_error(format!("{e:#}")); std::ptr::null_mut() }
     }
@@ -385,7 +411,7 @@ pub unsafe extern "C" fn acg_export_with(s: *mut Session, recipe_json: *const c_
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acg_auto_candidates(s: *const Session) -> *mut c_char {
     let s = &*s;
-    let (stats, cands) = analysis::candidates(&s.preview);
+    let (stats, cands) = analysis::candidates(&s.view);
     out_string(serde_json::json!({ "stats": stats, "candidates": cands }).to_string())
 }
 
@@ -399,7 +425,7 @@ pub unsafe extern "C" fn acg_adapt_look(s: *const Session, base_json: *const c_c
     let s = &*s;
     let base = match parse_recipe(base_json) { Ok(r) => r, Err(e) => { set_error(e); return std::ptr::null_mut() } };
     let look = match parse_recipe(look_json) { Ok(r) => r, Err(e) => { set_error(e); return std::ptr::null_mut() } };
-    let stats = analysis::analyze(&s.preview);
+    let stats = analysis::analyze(&s.view);
     // Geometry changes framing only; measure on the framed preview.
     let framed = if base.has_geometry() { crate::pipeline::geometry(&base, &s.preview) } else { s.preview.clone() };
     let geo_free = Recipe { angle: 0.0, rotate90: 0, flip_h: false, flip_v: false, crop: None, ..base.clone() };
@@ -512,7 +538,8 @@ pub extern "C" fn acg_enhance_progress() -> u32 {
 pub unsafe extern "C" fn acg_camera_look(s: *const Session, path: *const c_char) -> *mut c_char {
     let s = &*s;
     let Some(p) = in_str(path) else { set_error("path: null"); return std::ptr::null_mut() };
-    let look = io::is_raw(std::path::Path::new(p)).then(|| crate::raw_look::camera_look(std::path::Path::new(p), &s.full)).flatten();
+    // Measured at open (same file); fall back to measuring now for another path.
+    let look = if p == s.path { s.look.clone() } else { io::is_raw(std::path::Path::new(p)).then(|| crate::raw_look::camera_look(std::path::Path::new(p), &s.full)).flatten() };
     out_string(serde_json::to_string(&look).unwrap_or_else(|_| "null".into()))
 }
 
@@ -576,7 +603,7 @@ pub unsafe extern "C" fn acg_auto_upright(s: *const Session, recipe_json: *const
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acg_analyze(s: *const Session) -> *mut c_char {
     let s = &*s;
-    out_string(serde_json::to_string(&analysis::analyze(&s.preview)).unwrap_or_default())
+    out_string(serde_json::to_string(&analysis::analyze(&s.view)).unwrap_or_default())
 }
 
 /// Load a .cube LUT file as a template recipe (JSON).
@@ -628,6 +655,7 @@ pub unsafe extern "C" fn acg_set_lens_correction(s: *mut Session, on: u32) -> i3
     let full = match io::load(&s.path) { Ok(i) => i, Err(e) => { set_error(format!("{e:#}")); return -1 } };
     s.full = match (&s.lens, on) { (Some(p), true) => crate::lensprofile::apply(&full, p), _ => full };
     s.preview = s.full.downscale(s.preview.width.max(s.preview.height));
+    s.view = opening_view(&s.preview, io::is_raw(Path::new(&s.path)), &s.look);
     s.seg = None;
     s.pick = None;
     s.patches.clear();
@@ -839,7 +867,7 @@ pub unsafe extern "C" fn acg_polish(s: *const Session, recipe_json: *const c_cha
         Some(b) if !b.trim().is_empty() => match Recipe::from_json(b) { Ok(b) => Some(b), Err(e) => { set_error(e); return std::ptr::null_mut() } },
         _ => None,
     };
-    let stats = analysis::analyze(&s.preview);
+    let stats = analysis::analyze(&s.view);
     let (out, notes) = crate::polish::polish(&r, base.as_ref(), &s.preview, &stats);
     out_string(serde_json::json!({ "recipe": out, "notes": notes }).to_string())
 }

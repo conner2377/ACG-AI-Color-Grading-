@@ -197,6 +197,14 @@ pub fn auto_correct(s: &Stats) -> Recipe {
     let headroom = (srgb_to_linear(0.97) / srgb_to_linear(s.p99.max(0.05))).log2() + 0.6;
     if ev > 0.0 {
         ev = ev.min(headroom.max(0.0));
+    } else if s.p99 < 0.985 && s.clipped < 0.02 {
+        // A bright photo that isn't clipping is high-key on purpose (snow, sky, white
+        // walls, a camera-rendered RAW): only a light nudge down, never back to mid-grey.
+        ev *= 0.3;
+    } else {
+        // Clipping bright photos: highlights recovery does the rest, so don't sink the
+        // whole frame to save the brightest few percent.
+        ev = ev.max(-0.3);
     }
     r.exposure = ev.clamp(-1.5, 2.0);
 
@@ -225,11 +233,13 @@ pub fn auto_correct(s: &Stats) -> Recipe {
 
     // --- Highlights: recover what would clip.
     if p99 > 0.97 || s.clipped > 0.005 {
-        r.highlights = -(0.25 + ((p99 - 0.97).max(0.0) * 4.0) + (s.clipped * 8.0)).min(0.75);
+        // Highlights only touch the bright tones (see pipeline::sh_lut), so a moderate
+        // pull is enough; a full -0.75 greys out skies and skin highlights.
+        r.highlights = -(0.1 + ((p99 - 0.97).max(0.0) * 2.5) + (s.clipped * 4.0)).min(0.35);
     }
     // --- Shadows: open crushed shadows (not at night).
     if p05 < 0.07 && s.scene != Scene::Night {
-        r.shadows = ((0.07 - p05) * 4.0 + 0.1).min(0.45);
+        r.shadows = ((0.07 - p05) * 3.0 + 0.05).min(0.3);
     }
     // --- Black and white points: stretch to use the full range.
     r.whites = ((0.96 - p99) * 1.4).clamp(-0.3, 0.45);
