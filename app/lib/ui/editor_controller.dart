@@ -255,9 +255,17 @@ class EditorController extends ChangeNotifier {
       cropAspect = null;
       cropAspectLabel = '자유';
       lens = await session!.lensInfo().catchError((_) => null);
-      original = await frameToImage(await session!.renderPreview(emptyRecipe()));
+      // Camera JPEGs are lens-corrected in the camera already: they open untouched, with
+      // the correction off (the engine opens them that way too); RAW opens with it on.
+      if (lens != null && lens!['on'] != true) recipe['lens_off'] = true;
+      // The untouched photo is the OPENING state: a RAW under its camera look (what the
+      // camera's own JPEG shows), not the flat, ~1.5 stops darker development. Showing
+      // the flat one first made every photo seem to "brighten" by itself on open.
+      final opening = cloneRecipe(recipe);
+      _opening = opening;
+      original = await frameToImage(await session!.renderPreview(opening));
       preview = original;
-      _originalGeoKey = jsonEncode(withGeometryOf(emptyRecipe(), emptyRecipe()));
+      _originalGeoKey = jsonEncode(withGeometryOf(emptyRecipe(), opening));
       histogram = null;
       _scheduleRender();
       error = null;
@@ -269,7 +277,7 @@ class EditorController extends ChangeNotifier {
         recipe = cloneRecipe(prev);
         _history
           ..clear()
-          ..add(jsonEncode(emptyRecipe()))
+          ..add(jsonEncode(opening))
           ..add(jsonEncode(recipe));
         _hIndex = 1;
         _scheduleRender();
@@ -392,8 +400,16 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// How the photo opened, untouched (a RAW under its camera look).
+  Map<String, dynamic>? _opening;
+
   /// Back to how the photo opened (a RAW keeps its camera look).
   void reset() {
+    final o = _opening;
+    if (o != null) {
+      setRecipe(cloneRecipe(o));
+      return;
+    }
     final look = recipe['camera_look'];
     setRecipe(emptyRecipe()..addAll({if (look != null) 'profile': 'camera', 'camera_look': ?look}));
   }
@@ -1453,6 +1469,9 @@ class EditorController extends ChangeNotifier {
   CoachPlan? coachPlan;
   String coachRequest = '';
 
+  /// The learning conversation (question, answer), oldest first.
+  final coachLog = <(String, CoachPlan)>[];
+
   /// A tab the editor should switch to (by its rail label), set by the coach.
   String? requestTab;
 
@@ -1463,11 +1482,39 @@ class EditorController extends ChangeNotifier {
     final prompt = 'Photo statistics: ${jsonEncode(stats ?? await s.analyze())}\n'
         'Current slider values: ${jsonEncode(AiService.forPrompt(recipe))}\n'
         'Mask targets available on this PC: ${_maskTargets.join(', ')}\n'
+        '${_coachHistory()}'
         'User: ${request.trim().isEmpty ? '이 사진을 더 좋게 만들려면 뭘 만져야 해요?' : request}';
     final j = await AiService(settings).askJson(coachPrompt, prompt, [img]);
     coachPlan = CoachPlan.fromJson(j);
     coachRequest = request;
+    coachLog.add((request.trim().isEmpty ? '이 사진을 더 좋게 만들려면 뭘 만져야 해요?' : request.trim(), coachPlan!));
     notifyListeners();
+  }
+
+  /// The last few turns of the learning conversation, for follow-up questions.
+  String _coachHistory() {
+    if (coachLog.isEmpty) return '';
+    final b = StringBuffer('Earlier in this conversation:\n');
+    for (final (q, p) in coachLog.skip(coachLog.length > 4 ? coachLog.length - 4 : 0)) {
+      b.writeln('User: $q');
+      b.writeln('Coach: ${p.summary} ${p.concept} '
+          '${p.steps.map((s) => '[${s.mask != null ? '${s.mask} mask ' : ''}${s.key}=${s.suggest.toStringAsFixed(2)}]').join(' ')}');
+    }
+    return b.toString();
+  }
+
+  void clearCoach() {
+    coachLog.clear();
+    coachPlan = null;
+    notifyListeners();
+  }
+
+  /// Current value of a coach step's control (global slider, or the step's mask).
+  double? coachCurrent(CoachStep step) {
+    if (step.mask == null) return (recipe[step.key] as num?)?.toDouble() ?? 0;
+    final m = masks.where((m) => m['coach_target'] == step.mask).firstOrNull;
+    if (m == null) return null;
+    return ((m['adjust'] as Map?)?[step.key] as num?)?.toDouble() ?? 0;
   }
 
   /// Take the user to the control of [step] and light it up (optionally setting the

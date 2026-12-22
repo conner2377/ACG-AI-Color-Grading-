@@ -12,7 +12,6 @@ import 'package:flutter/material.dart';
 import '../ai/ai_service.dart';
 import '../engine/engine.dart';
 import 'ai_settings.dart';
-import 'coach.dart';
 import 'editor_controller.dart';
 import 'widgets.dart';
 
@@ -335,8 +334,6 @@ class _AiPanelState extends State<AiPanel> {
   @override
   void dispose() {
     _request.dispose();
-    _followUp.dispose();
-    _coach.dispose();
     super.dispose();
   }
 
@@ -376,103 +373,53 @@ class _AiPanelState extends State<AiPanel> {
     return (_settings?.apiKey ?? '').isNotEmpty;
   }
 
-  final _followUp = TextEditingController();
-  final _coach = TextEditingController();
-  static const coachQuick = ['하늘이 너무 하얘요', '얼굴이 어두워요', '전체가 칙칙해요', '너무 노래요', '배경이 너무 눈에 띄어요', '더 감성적으로'];
-
-  Future<void> _askCoach([String? q]) async {
-    if (!await _ensureKey()) return;
-    final text = q ?? _coach.text;
-    if (q != null) _coach.text = q;
-    await c.withBusy('${_settings!.provider.label} · 어디를 만지면 되는지 보는 중…', () => c.runCoach(_settings!, text));
-  }
-
-  Widget _coachCard(bool busy) {
-    final plan = c.coachPlan;
-    String fmt(CoachStep st) => st.key == 'exposure' ? '${st.suggest >= 0 ? '+' : ''}${st.suggest.toStringAsFixed(2)}' : '${(st.suggest * 100).round()}';
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(radius)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Row(children: [
-          Icon(Icons.school_outlined, size: 16, color: accent),
-          SizedBox(width: 8),
-          Text('AI와 같이 직접 보정', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-        ]),
-        const SizedBox(height: 6),
-        const Text('원하는 걸 말하면 어떤 슬라이더를 얼마나, 왜 움직이면 되는지 알려줘요. 직접 끌어보며 배워요.',
-            style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.5)),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _coach,
-          style: const TextStyle(fontSize: 13),
-          onSubmitted: busy ? null : (_) => _askCoach(),
-          decoration: InputDecoration(
-            hintText: '예) 하늘이 너무 하얘요, 얼굴을 화사하게',
-            isDense: true,
-            suffixIcon: IconButton(icon: const Icon(Icons.arrow_upward, size: 18), onPressed: busy ? null : () => _askCoach()),
-          ),
+  /// Pointer to the learning tab, where the AI explains instead of editing.
+  Widget _learnCard() => Container(
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(radius)),
+        child: ListTile(
+          dense: true,
+          leading: const Icon(Icons.school_outlined, size: 18, color: accent),
+          title: const Text('직접 해보며 배우고 싶다면', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          subtitle: const Text('배우기 탭에서 어떤 값을 왜 만지는지 AI가 알려줘요', style: TextStyle(color: textDim, fontSize: 11.5)),
+          trailing: const Icon(Icons.chevron_right, size: 18),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+          onTap: () {
+            c.requestTab = '배우기';
+            c.touch();
+          },
         ),
-        const SizedBox(height: 8),
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          for (final q in coachQuick)
-            ActionChip(visualDensity: VisualDensity.compact, label: Text(q, style: const TextStyle(fontSize: 11.5)), onPressed: busy ? null : () => _askCoach(q)),
-        ]),
-        if (plan != null) ...[
-          const SizedBox(height: 12),
-          if (plan.summary.isNotEmpty) Text(plan.summary, style: const TextStyle(fontSize: 12.5, height: 1.5)),
-          for (var i = 0; i < plan.steps.length; i++) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
-              decoration: BoxDecoration(color: fieldColor, borderRadius: BorderRadius.circular(12)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Row(children: [
-                  Container(
-                    width: 20,
-                    height: 20,
-                    alignment: Alignment.center,
-                    decoration: const BoxDecoration(color: accent, shape: BoxShape.circle),
-                    child: Text('${i + 1}', style: const TextStyle(color: onAccent, fontSize: 11, fontWeight: FontWeight.w800)),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                        '${plan.steps[i].tab} › ${plan.steps[i].mask != null ? '${plan.steps[i].maskName ?? EditorController.maskTypeNames[plan.steps[i].mask] ?? ''} › ' : ''}${plan.steps[i].label}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                  ),
-                  Text('추천 ${fmt(plan.steps[i])}', style: readout.copyWith(fontSize: 12, color: accent)),
-                ]),
-                if (plan.steps[i].why.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, left: 28),
-                    child: Text(plan.steps[i].why, style: const TextStyle(color: textDim, fontSize: 12, height: 1.45)),
-                  ),
-                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  TextButton(onPressed: () => c.goToCoachStep(plan.steps[i]), child: oneLine('직접 해볼게요')),
-                  TextButton(onPressed: () => c.goToCoachStep(plan.steps[i], apply: true), child: oneLine('추천 값 넣고 가기')),
-                ]),
-              ]),
-            ),
-          ],
-          if (plan.tip.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text('팁: ${plan.tip}', style: const TextStyle(color: textDim, fontSize: 12, height: 1.45)),
-          ],
-        ],
-      ]),
-    );
-  }
+      );
+
   static const followQuick = ['조금 더 약하게', '조금 더 강하게', '더 따뜻하게', '더 차갑게', '피부는 자연스럽게', '하늘을 더 깊게', '더 필름 같게'];
 
   Future<void> _refine({String followUp = ''}) async {
     if (!await _ensureKey()) return;
     final label = followUp.isEmpty ? '결과를 다시 보고 다듬는 중…' : '${c.aiRound + 1}차 수정 중…';
     await c.withBusy('${_settings!.provider.label} · $label', () => c.refineAi(_settings!, followUp: followUp));
-    _followUp.clear();
+  }
+
+  /// One box for every spoken request: the first one edits the photo, later ones
+  /// continue from the result on screen.
+  Future<void> _send([String? q]) async {
+    final text = (q ?? _request.text).trim();
+    if (c.aiThumbs.isNotEmpty) {
+      if (text.isEmpty) return;
+      _request.clear();
+      await _refine(followUp: text);
+    } else {
+      if (q != null) _request.text = q;
+      await _runAi(request: text);
+      if (c.aiThumbs.isNotEmpty) _request.clear();
+    }
+  }
+
+  /// Drop the AI results so the next request starts fresh.
+  void _startOver() {
+    c.aiThumbs = [];
+    c.aiAnalysis = null;
+    c.aiKnowledge = const [];
+    c.touch();
   }
 
   Future<void> _pickReference() async {
@@ -509,6 +456,8 @@ class _AiPanelState extends State<AiPanel> {
   Widget build(BuildContext context) {
     final busy = c.busy != null;
     final s = _settings;
+    // After a first AI result, the same box continues from it (2차, 3차…).
+    final cont = c.aiThumbs.isNotEmpty;
     return Column(children: [
       Expanded(
         child: ListView(padding: const EdgeInsets.only(bottom: 16), children: [
@@ -540,8 +489,23 @@ class _AiPanelState extends State<AiPanel> {
               ),
             ]),
           ),
-          _coachCard(busy),
-          const PanelLabel('말로 부탁하기'),
+          _learnCard(),
+          PanelLabel('AI에게 말로 부탁하기',
+              trailing: cont
+                  ? GestureDetector(
+                      onTap: busy ? null : _startOver,
+                      child: const Text('새로 시작', style: TextStyle(color: accent, fontSize: 11.5)),
+                    )
+                  : null),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              cont
+                  ? '지금 결과에 이어서 고쳐요 (${c.aiRound}차). 마음에 안 들면 되돌리기 후 다시 말하거나, 새로 시작을 누르세요.'
+                  : '원하는 느낌을 말하면 AI가 직접 보정해요. 결과가 나온 뒤에도 여기에 계속 말하면 이어서 고쳐요.',
+              style: const TextStyle(color: textDim, fontSize: 11.5, height: 1.45),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: TextField(
@@ -549,37 +513,38 @@ class _AiPanelState extends State<AiPanel> {
               minLines: 2,
               maxLines: 4,
               style: const TextStyle(fontSize: 13),
-              onSubmitted: busy ? null : (_) => _runAi(),
-              decoration: const InputDecoration(
-                hintText: '예) 해 질 녘처럼 따뜻하게, 하늘은 더 깊게, 얼굴은 자연스럽게',
-                border: OutlineInputBorder(),
+              onSubmitted: busy ? null : (_) => _send(),
+              decoration: InputDecoration(
+                hintText: cont ? '예) 그림자는 조금 더 밝게, 초록은 덜 진하게' : '예) 해 질 녘처럼 따뜻하게, 하늘은 더 깊게, 얼굴은 자연스럽게',
+                border: const OutlineInputBorder(),
                 isDense: true,
+                suffixIcon: IconButton(
+                  tooltip: '보내기',
+                  icon: const Icon(Icons.send, size: 18, color: accent),
+                  onPressed: busy ? null : () => _send(),
+                ),
               ),
             ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final q in quick)
+              for (final q in cont ? followQuick : quick)
                 ActionChip(
                   visualDensity: VisualDensity.compact,
                   label: Text(q, style: const TextStyle(fontSize: 11.5)),
-                  onPressed: busy
-                      ? null
-                      : () {
-                          _request.text = q;
-                          _runAi(request: q);
-                        },
+                  onPressed: busy ? null : () => _send(q),
                 ),
             ]),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-            child: Row(children: [
-              Expanded(
+          if (!cont)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
                 child: _referencePath == null
                     ? TextButton.icon(
-                        style: TextButton.styleFrom(alignment: Alignment.centerLeft, foregroundColor: textDim),
+                        style: TextButton.styleFrom(foregroundColor: textDim),
                         onPressed: busy ? null : _pickReference,
                         icon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
                         label: const Text('예시 사진 첨부', style: TextStyle(fontSize: 12)),
@@ -591,22 +556,11 @@ class _AiPanelState extends State<AiPanel> {
                         onDeleted: () => setState(() => _referencePath = null),
                       ),
               ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
-                onPressed: busy ? null : () => _runAi(),
-                child: oneLine('요청대로 보정'),
-              ),
-            ]),
-          ),
-          if (c.aiThumbs.isNotEmpty) ...[
+            ),
+          if (cont) ...[
             PanelLabel('AI 보정 결과',
                 trailing: GestureDetector(
-                  onTap: () {
-                    c.aiThumbs = [];
-                    c.aiAnalysis = null;
-                    c.aiKnowledge = const [];
-                    c.touch();
-                  },
+                  onTap: busy ? null : _startOver,
                   child: const Icon(Icons.close, size: 14, color: textDim),
                 )),
             if ((c.aiAnalysis ?? '').isNotEmpty)
@@ -632,61 +586,32 @@ class _AiPanelState extends State<AiPanel> {
                   onTap: () => c.pickAiVariation(t.recipe),
                 ),
             ], columns: 2),
-            Container(
-              margin: const EdgeInsets.fromLTRB(12, 14, 12, 0),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(radius)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('선택한 결과에서 이어서 부탁하기 · 지금 ${c.aiRound}차',
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                const Text('마음에 드는 카드를 고른 다음, 바꾸고 싶은 점만 말하면 AI가 그 결과를 이어서 고쳐요.',
-                    style: TextStyle(color: textDim, fontSize: 11.5, height: 1.45)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _followUp,
-                  minLines: 1,
-                  maxLines: 3,
-                  style: const TextStyle(fontSize: 13),
-                  onSubmitted: busy ? null : (v) => _refine(followUp: v.trim()),
-                  decoration: InputDecoration(
-                    hintText: '예) 그림자는 조금 더 밝게, 초록은 덜 진하게',
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                    suffixIcon: IconButton(
-                      tooltip: '보내기',
-                      icon: const Icon(Icons.send, size: 18, color: accent),
-                      onPressed: busy ? null : () => _refine(followUp: _followUp.text.trim()),
-                    ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy || !c.canUndo ? null : c.undo,
+                    icon: const Icon(Icons.undo, size: 16),
+                    label: oneLine('되돌리기'),
                   ),
                 ),
-                const SizedBox(height: 8),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (final q in followQuick)
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(q, style: const TextStyle(fontSize: 11.5)),
-                      onPressed: busy ? null : () => _refine(followUp: q),
-                    ),
-                ]),
-                const SizedBox(height: 10),
-                Row(children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: busy ? null : () => _refine(),
-                      icon: const Icon(Icons.refresh, size: 16),
-                      label: oneLine('AI로 다시 다듬기'),
-                    ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : () => _refine(),
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: oneLine('한 번 더 다듬기'),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: busy ? null : () => saveLookDialog(context, c),
-                      icon: const Icon(Icons.bookmark_add_outlined, size: 16),
-                      label: oneLine('내 룩으로 저장'),
-                    ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: busy ? null : () => saveLookDialog(context, c),
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+                    label: oneLine('룩 저장'),
                   ),
-                ]),
+                ),
               ]),
             ),
             const Padding(

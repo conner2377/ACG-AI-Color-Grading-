@@ -11,6 +11,8 @@ import 'coach.dart';
 // corners, AF-point selection, dial ticks, shutter button) stay as quiet accents.
 const accent = Color(0xFFA59AE0); // muted lavender
 const accentDim = Color(0x24A59AE0);
+/// Fill of a selected pill / segment: deep lavender, so white text stays readable.
+const selectedFill = Color(0xFF3D3666);
 const accent2 = Color(0xFF8F83CF);
 const accentGradient = LinearGradient(
   begin: Alignment.topLeft,

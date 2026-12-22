@@ -15,6 +15,14 @@ import 'info_frame.dart';
 import 'photo_info.dart';
 import 'widgets.dart';
 
+/// Output canvas shapes: id → (label, width / height).
+const canvasShapes = <String, (String, double)>{
+  '4:5': ('인스타 4:5', 4 / 5),
+  '1:1': ('정사각 1:1', 1),
+  '3:4': ('인스타 3:4', 3 / 4),
+  '9:16': ('스토리 9:16', 9 / 16),
+};
+
 class ExportSettings {
   int longSide = 0; // 0 = original size
   double sharpen = 0; // 0 none .. 1 strong
@@ -24,6 +32,11 @@ class ExportSettings {
   bool hiddenOn = false; // invisible watermark (engine/src/watermark.rs)
   String hidden = ''; // e.g. @insta_id · me@mail.com
   final frame = FrameOptions();
+
+  /// Final canvas shape id (see [canvasShapes]); '' keeps the photo's shape. The photo and
+  /// its frame are centered on a border of that shape, so nothing is cut.
+  String canvas = '';
+  double get canvasAspect => canvasShapes[canvas]?.$2 ?? 0;
 
   /// Longest hidden text, in UTF-8 bytes (watermark::MAX_TEXT).
   static const hiddenMax = 32;
@@ -43,15 +56,16 @@ class ExportSettings {
       ..watermarkPos = m['watermark_pos'] as String? ?? 'br'
       ..suffix = m['suffix'] as String? ?? '_ACG'
       ..hiddenOn = m['hidden_on'] as bool? ?? false
-      ..hidden = m['hidden'] as String? ?? '';
+      ..hidden = m['hidden'] as String? ?? ''
+      ..canvas = canvasShapes.containsKey(m['canvas']) ? m['canvas'] as String : '';
     s.frame.read((m['frame'] as Map?)?.cast<String, dynamic>());
     return s;
   }
 
   Future<void> save() async => (await SharedPreferences.getInstance()).setString(
-      _key, jsonEncode({'long_side': longSide, 'sharpen': sharpen, 'watermark': watermark, 'watermark_pos': watermarkPos, 'suffix': suffix, 'hidden_on': hiddenOn, 'hidden': hidden, 'frame': frame.toJson()}));
+      _key, jsonEncode({'long_side': longSide, 'sharpen': sharpen, 'watermark': watermark, 'watermark_pos': watermarkPos, 'suffix': suffix, 'hidden_on': hiddenOn, 'hidden': hidden, 'frame': frame.toJson(), 'canvas': canvas}));
 
-  bool get plain => longSide == 0 && sharpen == 0 && watermark.trim().isEmpty && !frame.on && !hiddenUsed;
+  bool get plain => longSide == 0 && sharpen == 0 && watermark.trim().isEmpty && !frame.on && !hiddenUsed && canvasAspect == 0;
 
   /// [toEngine] plus the info frame for [photo] (needs the photo's own shooting info).
   Future<Map<String, dynamic>?> forPhoto(Map<String, dynamic>? base, int quality, String photo, EngineSession s, Map<String, dynamic> recipe) async {
@@ -63,6 +77,7 @@ class ExportSettings {
   Future<Map<String, dynamic>> toEngine(int quality) async {
     final o = <String, dynamic>{'quality': quality, 'long_side': longSide, 'sharpen': sharpen};
     if (hiddenUsed) o['hidden_mark'] = hidden.trim();
+    if (canvasAspect > 0) o['canvas_aspect'] = canvasAspect;
     final text = watermark.trim();
     if (text.isNotEmpty) {
       o['watermark'] = await _renderText(text);
@@ -178,33 +193,11 @@ class _ExportOptionsFormState extends State<ExportOptionsForm> {
     );
   }
 
-  Future<void> _checkPhoto() async {
-    final f = await openFile(acceptedTypeGroups: [
-      const XTypeGroup(label: '사진', extensions: ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'])
-    ]);
-    if (f == null || !mounted) return;
-    String msg;
-    try {
-      final t = await engineReadMark(f.path);
-      msg = t == null ? '이 사진에서는 ACG 숨은 서명을 찾지 못했어요. (서명이 없거나, 잘리거나 너무 작게 줄어든 사진이에요)' : 'ACG로 보정된 사진이에요.\n숨은 서명: ${t.isEmpty ? '(없음)' : t}';
-    } catch (e) {
-      msg = '사진을 읽지 못했어요: $e';
-    }
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(f.name),
-        content: SelectableText(msg),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('닫기'))],
-      ),
-    );
-  }
+  Future<void> _checkPhoto() => showMarkChecker(context);
 
   Widget _frameSection() {
     final f = widget.s.frame;
     final chips = [('', '없음', '프레임 없이 사진만'), for (final st in frameStyles) (st.id, st.name, st.desc)];
-    final img = widget.preview;
     final i = info;
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
@@ -255,23 +248,11 @@ class _ExportOptionsFormState extends State<ExportOptionsForm> {
             decoration: const InputDecoration(isDense: true, hintText: '추가 문구 (예: @내계정, 사진 제목) · 비워도 돼요'),
             onChanged: (v) => setState(() => f.extra = v),
           ),
-          if (img != null && i != null) ...[
-            const SizedBox(height: 12),
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 260, maxWidth: 380),
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(boxShadow: [BoxShadow(color: Color(0x80000000), blurRadius: 16, offset: Offset(0, 4))]),
-                  child: FramePreview(image: img, info: i, o: f, logo: f.logo ? logo : null),
-                ),
-              ),
+          if (i != null && !i.hasShooting)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('이 사진에는 촬영 정보(EXIF)가 없어서 파일 정보만 들어가요.', style: TextStyle(color: textDim, fontSize: 11.5)),
             ),
-            if (!i.hasShooting)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text('이 사진에는 촬영 정보(EXIF)가 없어서 파일 정보만 들어가요.', style: TextStyle(color: textDim, fontSize: 11.5)),
-              ),
-          ],
           if (widget.batch)
             const Padding(
               padding: EdgeInsets.only(top: 6),
@@ -294,7 +275,46 @@ class _ExportOptionsFormState extends State<ExportOptionsForm> {
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
           child: Row(children: [SizedBox(width: 92, child: Text(label, style: const TextStyle(fontSize: 13))), Expanded(child: child)]),
         );
+    final img = widget.preview;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (img != null) ...[
+        const Padding(
+          padding: EdgeInsets.fromLTRB(8, 0, 8, 6),
+          child: Text('저장될 모습', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+        ),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 280, maxWidth: 400),
+            child: DecoratedBox(
+              decoration: const BoxDecoration(boxShadow: [BoxShadow(color: Color(0x80000000), blurRadius: 16, offset: Offset(0, 4))]),
+              child: OutputPreview(
+                image: img,
+                info: info,
+                o: s.frame,
+                logo: s.frame.logo ? logo : null,
+                canvasAspect: s.canvasAspect,
+                watermark: s.watermark,
+                watermarkPos: s.watermarkPos,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+      ],
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('비율', style: TextStyle(fontSize: 13)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final (id, label) in [('', '사진 그대로'), for (final e in canvasShapes.entries) (e.key, e.value.$1)])
+              ChoiceChip(label: Text(label), selected: s.canvas == id, showCheckmark: false, onSelected: (_) => setState(() => s.canvas = id)),
+          ]),
+          const SizedBox(height: 4),
+          const Text('사진을 자르지 않고 여백(정보 프레임 색)을 붙여 비율을 맞춰요. 정보 프레임과 함께 인스타에 그대로 올릴 수 있어요.',
+              style: TextStyle(color: textDim, fontSize: 11.5)),
+        ]),
+      ),
       row(
         '크기',
         DropdownButton<int>(
@@ -367,4 +387,46 @@ class _ExportOptionsFormState extends State<ExportOptionsForm> {
       ),
     ]);
   }
+}
+
+
+/// Check a photo for the ACG hidden signature. With [path] it checks that file right away;
+/// otherwise the user picks one.
+Future<void> showMarkChecker(BuildContext context, {String? path}) async {
+  var target = path;
+  if (target == null) {
+    final f = await openFile(acceptedTypeGroups: [
+      const XTypeGroup(label: '사진', extensions: ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'])
+    ]);
+    if (f == null) return;
+    target = f.path;
+  }
+  String msg;
+  bool found = false;
+  try {
+    final t = await engineReadMark(target);
+    found = t != null;
+    msg = t == null ? '이 사진에서는 ACG 숨은 서명을 찾지 못했어요. (서명 없이 저장했거나, 자르거나 너무 작게 줄인 사진이에요)' : 'ACG로 보정된 사진이에요.\n숨은 서명: ${t.isEmpty ? '(글자 없음)' : t}';
+  } catch (e) {
+    msg = '사진을 읽지 못했어요: $e';
+  }
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: Icon(found ? Icons.verified_outlined : Icons.fingerprint, color: found ? accent : textDim, size: 30),
+      title: Text(target!.split(RegExp(r'[\\/]')).last),
+      content: SelectableText(msg),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.pop(c);
+            showMarkChecker(context);
+          },
+          child: const Text('다른 사진 확인'),
+        ),
+        FilledButton(onPressed: () => Navigator.pop(c), child: const Text('닫기')),
+      ],
+    ),
+  );
 }

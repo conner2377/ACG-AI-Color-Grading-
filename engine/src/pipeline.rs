@@ -147,10 +147,15 @@ fn sh_lut(r: &Recipe, n: usize) -> Option<Vec<f32>> {
                 let x = j as f32 / (n - 1) as f32;
                 // Shadows act on the lower part, highlights on the upper part.
                 let s_mask = x * (1.0 - x) * (1.0 - x) * 6.75;
-                let h_mask = x * x * (1.0 - x) * 6.75;
+                // x is OKLab lightness: middle grey sits at ~0.57. Highlights start above
+                // it and peak in the bright tones, like Lightroom's; the old bump
+                // x²(1-x) peaked at 0.67 and pulled middle grey 0.46 -> 0.28 at -0.6,
+                // which made every edit with negative highlights darker overall.
+                let h_mask = smoothstep(0.5, 0.95, x);
                 // Lifting deep blacks is held back a little so they don't go grey.
                 let s_amt = if r.shadows > 0.0 { r.shadows * 0.3 * smoothstep(0.0, 0.12, x).max(0.35) } else { r.shadows * 0.25 };
-                let h_amt = r.highlights * 0.3;
+                // 0.22 keeps the tone order (slope of x + amt·mask stays positive).
+                let h_amt = r.highlights * 0.22;
                 s_amt * s_mask + h_amt * h_mask
             })
             .collect(),

@@ -72,6 +72,11 @@ Actions:
 - {"type": "crop", "crop": [x, y, w, h], "angle": 0.0, "apply_now": false}: a better framing.
   x, y, w, h in 0..1 of the image you SEE (top-left origin). "angle" (optional, -10..10
   degrees) only for a slightly tilted horizon. Explain why in "reply" (what moves where).
+  Only when the user asks about framing, composition, crop or ratio: never add a crop to a
+  color or tone request. The image you see is already cropped, so a crop can only cut more.
+- {"type": "crop", "original": true}: back to the original, uncropped framing (removes the
+  crop and straightening, keeps every color and tone edit). Use it when the user wants the
+  original size, ratio or framing back ("원본 크기", "원래 비율", "자른 거 취소").
 - {"type": "straighten", "verticals": false}: level the horizon automatically (verticals: true
   also straightens converging building lines).
 - {"type": "look", "name": "<one of the built-in look names listed>"}: apply a built-in look.
@@ -118,6 +123,9 @@ asked, say it is turned off in the agent settings (⚙ in the chat).
 
 Grading taste: correct problems first, then style; a few moderate moves beat many strong
 ones; keep skin natural (never orange, grey or magenta); don't stack contrast tools.
+Keep the photo's brightness unless asked for a darker mood: midtones stay about as bright,
+and textures in mid and dark tones (wood grain, foliage) stay readable. RAW photos open under
+the camera's own look, which already has contrast; a light, soft result is a valid choice.
 ''';
 
 class AgentMsg {
@@ -410,6 +418,7 @@ class _AgentChatState extends State<AgentChat> {
           ..writeln('Open photo: ${p.basename(c.path!)} ${pr['photo'] ? '(the FIRST image is the current edit)' : '(the user turned off sending the photo: answer from the values and statistics; you cannot see it)'}')
           ..writeln('Photo statistics: ${jsonEncode(c.stats ?? await session.analyze())}')
           ..writeln('Current edit values: ${jsonEncode(AiService.forPrompt(c.recipe))}')
+          ..writeln('Framing: ${c.recipe['crop'] is List || ((c.recipe['angle'] as num?) ?? 0) != 0 ? 'cropped/straightened (crop ${jsonEncode(c.recipe['crop'])}, angle ${c.recipe['angle'] ?? 0}); {"type":"crop","original":true} restores the full photo' : 'original (not cropped)'}')
           ..writeln('Mask targets available: ${aiMaskTargets(c.models).join(', ')}')
           ..writeln('AI detail available: ${c.models['upscale'] == true || c.models['upscale_fast'] == true ? 'yes' : 'no (models not downloaded)'}')
           ..writeln('Lens correction: ${c.lens == null ? 'no lens profile for this photo' : (c.lens!['on'] == true ? 'on' : 'off')}');
@@ -443,6 +452,10 @@ class _AgentChatState extends State<AgentChat> {
           if (x is Map) x.cast<String, dynamic>(),
       ];
       if (!pr['multi']) acts = acts.take(1).toList();
+      // A crop only when the user asked about framing: the model sometimes bundles one with
+      // a color request, and with apply_now it would cut the photo unasked.
+      final aboutFraming = _compositionWords.any(text.toLowerCase().replaceAll(RegExp(r'\s+'), '').contains);
+      if (!aboutFraming) acts.removeWhere((a) => a['type'] == 'crop' && a['original'] != true);
       _add(m);
       setState(() => s.busy = false);
       for (final a in acts.take(5)) {
@@ -499,6 +512,15 @@ class _AgentChatState extends State<AgentChat> {
           c.requestTab = 'AI';
           c.touch();
           if (mounted) setState(() => m.status = 'AI 탭에 3가지를 띄웠어요. 마음에 드는 걸 고르세요.');
+        });
+      case 'crop' when c.hasPhoto && a!['original'] == true:
+        _offer(m, a, '원래 구도로 되돌리기 (색은 그대로)', () async {
+          c.editGeometry((r) {
+            r.remove('crop');
+            r.remove('angle');
+          }, commit: true);
+          c.cropAspect = null;
+          c.cropAspectLabel = '자유';
         });
       case 'crop' when c.hasPhoto && a!['crop'] is List && (a['crop'] as List).length == 4:
         final crop = [for (final v in a['crop'] as List) (v as num).toDouble()];
@@ -640,13 +662,18 @@ Only set "fix" when ok is false; keep it small (it is applied on top of the SECO
     if (session == null || src == null) return;
     final (label, aspect, longSide, sharpen, ext) = exportPresets[key]!;
     final r = cloneRecipe(c.recipe);
-    if (aspect > 0) {
-      final cur = r['crop'] is List ? [for (final v in r['crop'] as List) (v as num).toDouble()] : [0.0, 0.0, 1.0, 1.0];
-      r['crop'] = aspectCrop(cur, aspect, session.width, session.height, ((r['rotate90'] as num?)?.toInt() ?? 0) % 4);
-    }
     final settings = await ExportSettings.load()
       ..longSide = longSide
       ..sharpen = sharpen;
+    // With the info frame on, the frame + photo together get the ratio (padded, not cut),
+    // so the post keeps its frame; otherwise the photo itself is cropped to the ratio.
+    if (aspect > 0 && settings.frame.on) {
+      settings.canvas = canvasShapes.entries.firstWhere((e) => (e.value.$2 - aspect).abs() < 1e-3, orElse: () => const MapEntry('', ('', 0))).key;
+    } else if (aspect > 0) {
+      settings.canvas = '';
+      final cur = r['crop'] is List ? [for (final v in r['crop'] as List) (v as num).toDouble()] : [0.0, 0.0, 1.0, 1.0];
+      r['crop'] = aspectCrop(cur, aspect, session.width, session.height, ((r['rotate90'] as num?)?.toInt() ?? 0) % 4);
+    }
     final quality = ext == 'jpg' ? 95 : 100;
     var out = p.join(p.dirname(src), '${p.basenameWithoutExtension(src)}_$label.$ext');
     for (var i = 2; File(out).existsSync(); i++) {
